@@ -1,0 +1,23 @@
+﻿# ===== PlatformIO =====
+.pio/
+.pioenvs/
+.piolibdeps/
+platformio.ini.local
+
+# ===== External references =====
+reference/
+
+# ===== VS Code local configuration =====
+.vscode/c_cpp_properties.json
+.vscode/launch.json
+.vscode/.browse.c_cpp.db*
+.vscode/ipch/
+
+# ===== Secrets =====
+.env
+.env.local
+
+# ===== Logs and temporary files =====
+*.log
+*.tmp
+*.bak
