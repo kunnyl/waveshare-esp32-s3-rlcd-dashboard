@@ -15,9 +15,11 @@ reference/
 
 # ===== Secrets =====
 .env
-.env.local
+.env.*
+!.env.example
 
-# ===== Logs and temporary files =====
+# ===== Debug and temporary files =====
+/debug/
 *.log
 *.tmp
 *.bak
