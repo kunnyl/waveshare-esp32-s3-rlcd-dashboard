@@ -1,0 +1,17 @@
+name: Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: kunnyl/devops-pipeline/.github/workflows/platformio-build.yml@v1.0.0
+    with:
+      project_dir: .
+      environments: esp32-s3-devkitm-1
+      artifact_name: rlcd-firmware
+      python_version: '3.11'
+      artifact_retention_days: 30
