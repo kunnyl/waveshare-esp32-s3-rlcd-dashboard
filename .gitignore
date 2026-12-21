@@ -23,3 +23,7 @@ reference/
 *.log
 *.tmp
 *.bak
+
+# ===== macOS =====
+.DS_Store
+Thumbs.db
