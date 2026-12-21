@@ -1,71 +1,202 @@
-from PIL import Image
-import os
+#!/usr/bin/env python3
+"""将 1-bit 黑白 PNG 图标批量转换为 C 数组头文件。
 
-png_dir = r'D:\Code\project\waveshareESP32-S3-RLCD-4.2\workspace\dashboard-pre\reference\synology-monochrome\png'
-out_dir = r'D:\Code\project\waveshareESP32-S3-RLCD-4.2\workspace\dashboard-pre\src\assets'
+功能：
+    - 读取指定目录中的 1-bit PNG 图标；
+    - 按任务规格生成 uint8_t 位图数组、宽高常量、每行字节数和 static_assert；
+    - 支持通过 --icon 或 JSON 规格文件传入 PNG、变量名和尺寸，
+      脚本本身不绑定具体页面或图标清单。
 
-icons = [
-    ('nas_server_24',    'syn_nas_server',   24, 24),
-    ('nas_brand_24',     'syn_nas_brand',    24, 24),
-    ('cpu_16',           'syn_cpu',          16, 16),
-    ('memory_16',        'syn_memory',       16, 16),
-    ('temp_16',          'syn_temp',         16, 16),
-    ('network_16',       'syn_network',      16, 16),
-    ('storage_16',       'syn_storage',      16, 16),
-    ('docker_20',        'syn_docker',       20, 20),
-    ('download_10',      'syn_download',     10, 10),
-    ('upload_10',        'syn_upload',       10, 10),
-]
+用法：
+    python tools/make_syn_icons.py \
+        --png-dir debug/icons/synology/png \
+        --out src/assets/synology_icons.h \
+        --title "Synology monitor page icons" \
+        --icon nas_server_24=syn_nas_server:24x24 \
+        --icon cpu_16=syn_cpu:16x16
 
-lines = []
-lines.append('// Synology monitor page icons — 1-bit bitmap C arrays')
-lines.append('// Generated from SVG sources via resvg + Pillow')
-lines.append('#pragma once')
-lines.append('')
-lines.append('#include <stdint.h>')
-lines.append('')
+    # 从 JSON 规格文件读取任务（可与 --icon 同时使用）
+    python tools/make_syn_icons.py --png-dir ... --out ... --spec debug/icons-plan.json
 
-for png_name, var_name, w, h in icons:
-    png_path = os.path.join(png_dir, f'{png_name}.png')
-    img = Image.open(png_path).convert('1')
-    assert img.size == (w, h), f'{png_name}: size mismatch {img.size} != ({w},{h})'
+    JSON 规格示例：
+    [
+      {"png": "nas_server_24", "var": "syn_nas_server", "width": 24, "height": 24},
+      {"png": "cpu_16", "var": "syn_cpu", "width": 16, "height": 16}
+    ]
 
-    stride = (w + 7) // 8
+参数：
+    --png-dir  PNG 输入目录（必填）
+    --out      输出的 .h 文件路径（必填）
+    --icon     单个任务，格式 png名=变量名:宽x高，可重复使用
+    --spec     JSON 任务列表文件
+    --title    写入头文件顶部的标题前缀（可选）
 
-    bits = []
-    for y in range(h):
-        for byte_x in range(stride):
-            byte = 0
-            for bit in range(8):
-                px = byte_x * 8 + bit
-                if px < w:
-                    px_val = img.getpixel((px, y))
-                    if px_val == 0:
-                        byte |= (1 << (7 - bit))
-            bits.append(byte)
+依赖：
+    - Pillow（python3 -m pip install pillow）
+"""
 
-    var_upper = var_name.upper()
-    lines.append(f'static constexpr int {var_upper}_WIDTH = {w};')
-    lines.append(f'static constexpr int {var_upper}_HEIGHT = {h};')
-    lines.append(f'static constexpr int {var_upper}_BYTES_PER_ROW = {stride};')
-    lines.append(f'static_assert({var_upper}_WIDTH > 0, "{var_name} width must be positive");')
-    lines.append(f'static_assert({var_upper}_HEIGHT > 0, "{var_name} height must be positive");')
-    lines.append(f'static_assert({var_upper}_BYTES_PER_ROW == ({var_upper}_WIDTH + 7) / 8, "{var_name} row byte count mismatch");')
+from __future__ import annotations
 
-    byte_strs = [f'0x{b:02X}' for b in bits]
-    rows = []
-    for i in range(0, len(byte_strs), 12):
-        rows.append('    ' + ', '.join(byte_strs[i:i+12]) + ',')
-    lines.append(f'inline constexpr uint8_t {var_name}_bits[] = {{')
-    lines.extend(rows)
-    lines.append('};')
-    lines.append(f'static_assert(sizeof({var_name}_bits) == {var_upper}_BYTES_PER_ROW * {var_upper}_HEIGHT, "{var_name} payload size mismatch");')
-    lines.append('')
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
 
-os.makedirs(out_dir, exist_ok=True)
-out_path = os.path.join(out_dir, 'synology_icons.h')
-with open(out_path, 'w', encoding='utf-8') as f:
-    f.write('\n'.join(lines))
+IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
-print(f'Written {out_path}')
-print(f'Total icons: {len(icons)}')
+
+def parse_icon(text: str) -> dict:
+    """解析 png名=变量名:宽x高 格式的任务。"""
+    match = re.match(r"^(?P<png>[^=]+)=(?P<var>[^:]+):(?P<w>\d+)x(?P<h>\d+)$", text)
+    if not match:
+        raise ValueError(f"任务格式应为 png名=变量名:宽x高: {text}")
+    return {
+        "png": match.group("png"),
+        "var": match.group("var"),
+        "width": int(match.group("w")),
+        "height": int(match.group("h")),
+    }
+
+
+def normalize_png_name(name: str) -> str:
+    return name if name.lower().endswith(".png") else f"{name}.png"
+
+
+def load_jobs(args, parser) -> list:
+    jobs = []
+    if args.spec:
+        spec_path = Path(args.spec)
+        if not spec_path.is_file():
+            parser.error(f"规格文件不存在: {spec_path}")
+        try:
+            raw_jobs = json.loads(spec_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            parser.error(f"规格文件不是有效 JSON: {spec_path} ({exc})")
+        if not isinstance(raw_jobs, list):
+            parser.error("规格文件顶层必须是数组")
+        for index, item in enumerate(raw_jobs):
+            if not isinstance(item, dict):
+                parser.error(f"规格文件第 {index + 1} 项必须是对象")
+            missing = [key for key in ("png", "var", "width", "height") if key not in item]
+            if missing:
+                parser.error(f"规格文件第 {index + 1} 项缺少字段: {', '.join(missing)}")
+            try:
+                width = int(item["width"])
+                height = int(item["height"])
+            except (TypeError, ValueError):
+                parser.error(f"规格文件第 {index + 1} 项宽高不是整数")
+            jobs.append(
+                {
+                    "png": str(item["png"]),
+                    "var": str(item["var"]),
+                    "width": width,
+                    "height": height,
+                }
+            )
+    for icon_text in args.icon or []:
+        try:
+            jobs.append(parse_icon(icon_text))
+        except ValueError as exc:
+            parser.error(str(exc))
+    if not jobs:
+        parser.error("没有图标任务，请使用 --icon 或 --spec 指定至少一个图标")
+    seen_vars = set()
+    for job in jobs:
+        if not IDENTIFIER_RE.match(job["var"]):
+            parser.error(f"变量名不是合法 C 标识符: {job['var']}")
+        if job["var"] in seen_vars:
+            parser.error(f"变量名重复: {job['var']}")
+        seen_vars.add(job["var"])
+        if job["width"] <= 0 or job["height"] <= 0:
+            parser.error(f"宽高必须大于 0: {job}")
+    return jobs
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="将 1-bit PNG 图标批量转换为 C 数组头文件")
+    parser.add_argument("--png-dir", type=Path, required=True, help="PNG 输入目录")
+    parser.add_argument("--out", type=Path, required=True, help="输出的 .h 文件路径")
+    parser.add_argument("--icon", action="append", help="任务: png名=变量名:宽x高，可重复使用")
+    parser.add_argument("--spec", help="JSON 任务列表文件")
+    parser.add_argument("--title", help="写入头文件顶部的标题前缀（可选）")
+    args = parser.parse_args()
+
+    try:
+        from PIL import Image
+    except ImportError:
+        parser.error("缺少 Pillow，请先安装: python3 -m pip install pillow")
+
+    if not args.png_dir.is_dir():
+        parser.error(f"PNG 目录不存在: {args.png_dir}")
+    jobs = load_jobs(args, parser)
+
+    title = args.title.strip() if args.title else "1-bit bitmap C arrays"
+    lines = []
+    if title:
+        lines.append(f"// {title} — 1-bit bitmap C arrays" if title != "1-bit bitmap C arrays" else f"// {title}")
+    lines.append("// Generated by tools/make_syn_icons.py from 1-bit PNG files")
+    lines.append("#pragma once")
+    lines.append("")
+    lines.append("#include <stdint.h>")
+    lines.append("")
+
+    for job in jobs:
+        png_path = args.png_dir / normalize_png_name(job["png"])
+        if not png_path.is_file():
+            print(f"错误: PNG 文件不存在: {png_path}", file=sys.stderr)
+            return 1
+        width = job["width"]
+        height = job["height"]
+        var_name = job["var"]
+        image = Image.open(png_path).convert("1")
+        if image.size != (width, height):
+            print(
+                f"错误: {png_path} 尺寸为 {image.size}，但任务指定 {width}x{height}",
+                file=sys.stderr,
+            )
+            return 1
+
+        stride = (width + 7) // 8
+        bits = []
+        for y in range(height):
+            for byte_x in range(stride):
+                byte = 0
+                for bit in range(8):
+                    pixel_x = byte_x * 8 + bit
+                    if pixel_x < width and image.getpixel((pixel_x, y)) == 0:
+                        byte |= 1 << (7 - bit)
+                bits.append(byte)
+
+        var_upper = var_name.upper()
+        lines.append(f"static constexpr int {var_upper}_WIDTH = {width};")
+        lines.append(f"static constexpr int {var_upper}_HEIGHT = {height};")
+        lines.append(f"static constexpr int {var_upper}_BYTES_PER_ROW = {stride};")
+        lines.append(f'static_assert({var_upper}_WIDTH > 0, "{var_name} width must be positive");')
+        lines.append(f'static_assert({var_upper}_HEIGHT > 0, "{var_name} height must be positive");')
+        lines.append(
+            f'static_assert({var_upper}_BYTES_PER_ROW == ({var_upper}_WIDTH + 7) / 8, '
+            f'"{var_name} row byte count mismatch");'
+        )
+        byte_strings = [f"0x{byte:02X}" for byte in bits]
+        rows = []
+        for index in range(0, len(byte_strings), 12):
+            rows.append("    " + ", ".join(byte_strings[index:index + 12]) + ",")
+        lines.append(f"inline constexpr uint8_t {var_name}_bits[] = {{")
+        lines.extend(rows)
+        lines.append("};")
+        lines.append(
+            f"static_assert(sizeof({var_name}_bits) == {var_upper}_BYTES_PER_ROW * "
+            f"{var_upper}_HEIGHT, \"{var_name} payload size mismatch\");"
+        )
+        lines.append("")
+
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text("\n".join(lines), encoding="utf-8")
+    print(f"Written {args.out}")
+    print(f"Total icons: {len(jobs)}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

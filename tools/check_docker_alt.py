@@ -1,66 +1,115 @@
-import requests, urllib3, json
-urllib3.disable_warnings()
+#!/usr/bin/env python3
+"""探测群晖 DSM 中 Docker 替代信息源及磁盘/存储字段。
 
-s = requests.Session()
-base = 'http://192.168.1.10:5027'
+功能：
+    - 通过 SYNO.Core.Package.list 查找 Container Manager / Docker 套件信息；
+    - 读取 System.Info、BackgroundTask、Storage.load_info 并整理关键字段；
+    - 用于确认群晖 API 是否能提供容器状态、硬盘与存储池数据。
 
-r = s.get(base + '/webapi/entry.cgi', params={
-    'api': 'SYNO.API.Auth', 'method': 'login', 'version': 7,
-    'account': 'your_account', 'passwd': 'your_password',
-    'session': 'DSM', 'format': 'cookie'
-}, timeout=10)
-sid = r.json()['data']['sid']
+用法：
+    export SYNO_BASE_URL="http://192.168.1.10:5000"
+    export SYNO_ACCOUNT="your_account"
+    export SYNO_PASSWORD="your_password"
+    python tools/check_docker_alt.py
 
-def call(a, m, v, extra=None):
-    params = {'api': a, 'method': m, 'version': v, '_sid': sid}
-    if extra:
-        params.update(extra)
-    return s.get(base + '/webapi/entry.cgi', params=params, timeout=10).json()
+    # 也可以使用命令行参数
+    python tools/check_docker_alt.py --base-url http://192.168.1.10:5000 \
+        --account your_account --password your_password
 
-# === 替代方案 A: SYNO.Core.Package.list 拿 Container Manager 状态 ===
-print("=== 方案 A: SYNO.Core.Package.list (Container Manager 完整字段) ===")
-resp = call('SYNO.Core.Package', 'list', 2)
-pkgs = resp.get('data', {}).get('packages', [])
-for p in pkgs:
-    name = p.get('name', '')
-    if 'container' in name.lower() or 'docker' in name.lower():
-        print(json.dumps(p, indent=2, ensure_ascii=False))
+参数：
+    --base-url   群晖地址（或环境变量 SYNO_BASE_URL）
+    --account    登录账号（或环境变量 SYNO_ACCOUNT）
+    --password   登录密码（或环境变量 SYNO_PASSWORD，推荐环境变量）
+    --timeout    请求超时秒数（默认 10）
+    --insecure   跳过 HTTPS 证书校验（仅用于自签名证书设备）
+"""
 
-# === 替代方案 B: SYNO.Core.System.Info 看有没有 docker 相关 ===
-print("\n=== 方案 B: System.Info 完整字段 ===")
-resp = call('SYNO.Core.System', 'info', 3)
-info = resp.get('data', {})
-interesting = {k: info[k] for k in sorted(info.keys()) if k not in ['time', 'up_time', 'firmware_date', 'serial', 'sata_dev', 'usb_dev', 'external_pci_slot_info', 'fan_list', 'gpu']}
-print(json.dumps(interesting, indent=2, ensure_ascii=False))
+from __future__ import annotations
 
-# === 替代方案 C: SYNO.Core.BackgroundTask (看有没有 docker 容器状态) ===
-print("\n=== 方案 C: BackgroundTask ===")
-resp = call('SYNO.Core.BackgroundTask', 'list', 1)
-print(json.dumps(resp, indent=2, ensure_ascii=False)[:2000])
+import argparse
+import json
+import sys
 
-# === 方案 D: Storage.load_info 完整硬盘数据 用来梳理 disk vs volume ===
-print("\n=== 方案 D: Storage.load_info (disk ↔ volume 关系) ===")
-resp = call('SYNO.Storage.CGI.Storage', 'load_info', 1)
-data = resp.get('data', {})
+from http_client import HttpClientError, add_http_args
+from syno_client import SynoError, add_syno_args, create_syno_client
 
-print("\n--- disks[] 关键字段 ---")
-for d in data.get('disks', []):
-    print(f"  disk={d.get('id')}  name={d.get('name')}  model={d.get('model','')[:22]:22s}  temp={d.get('temp')}C  status={d.get('status'):8s}  smart={d.get('smart_status'):8s}  allocation_role={d.get('allocation_role')}  size_total={int(d.get('size_total',0))/1024**3:.1f}GB")
 
-print("\n--- volumes[] 关键字段 ---")
-for v in data.get('volumes', []):
-    size = v.get('size', {})
-    total_b = int(size.get('total', '0'))
-    used_b = int(size.get('used', '0'))
-    print(f"  vol={v.get('id'):12s}  path={v.get('vol_path'):10s}  raidType={v.get('raidType'):10s}  status={v.get('status'):8s}  pool={v.get('pool_path',''):10s}  used={used_b/1024**3:.1f}GB / total={total_b/1024**3:.1f}GB  ({used_b/max(total_b,1)*100:.0f}%)")
+def _text(value) -> str:
+    return "" if value is None else str(value)
 
-print("\n--- storagePools[] (磁盘池) ---")
-for p in data.get('storagePools', []):
-    print(f"  pool={p.get('pool_name', ''):10s}  used_by={p.get('used_by', ''):16s}  raidType={p.get('raid_type', ''):10s}  disks={p.get('disks', [])}")
 
-# logout
-s.get(base + '/webapi/entry.cgi', params={
-    'api': 'SYNO.API.Auth', 'method': 'logout', 'version': 3,
-    'session': 'DSM', '_sid': sid
-}, timeout=10)
-print("\nDone.")
+def main() -> int:
+    parser = argparse.ArgumentParser(description="探测群晖 Docker 替代信息源及磁盘/存储字段")
+    add_syno_args(parser)
+    add_http_args(parser)
+    args = parser.parse_args()
+
+    client = create_syno_client(parser, args)
+    try:
+        client.login(version=7, fmt="cookie")
+        with client:
+            print("=== 方案 A: SYNO.Core.Package.list (Container Manager 完整字段) ===")
+            response = client.call("SYNO.Core.Package", "list", 2)
+            packages = response.get("data", {}).get("packages", [])
+            for package in packages:
+                name = package.get("name", "")
+                if "container" in name.lower() or "docker" in name.lower():
+                    print(json.dumps(package, indent=2, ensure_ascii=False))
+
+            print("\n=== 方案 B: System.Info 完整字段 ===")
+            response = client.call("SYNO.Core.System", "info", 3)
+            info = response.get("data", {})
+            ignored = {
+                "time", "up_time", "firmware_date", "serial", "sata_dev",
+                "usb_dev", "external_pci_slot_info", "fan_list", "gpu",
+            }
+            interesting = {key: info[key] for key in sorted(info) if key not in ignored}
+            print(json.dumps(interesting, indent=2, ensure_ascii=False))
+
+            print("\n=== 方案 C: BackgroundTask ===")
+            response = client.call("SYNO.Core.BackgroundTask", "list", 1)
+            print(json.dumps(response, indent=2, ensure_ascii=False)[:2000])
+
+            print("\n=== 方案 D: Storage.load_info (disk ↔ volume 关系) ===")
+            response = client.call("SYNO.Storage.CGI.Storage", "load_info", 1)
+            data = response.get("data", {})
+
+            print("\n--- disks[] 关键字段 ---")
+            for disk in data.get("disks", []):
+                total = int(disk.get("size_total", 0) or 0)
+                print(
+                    f"  disk={disk.get('id')}  name={disk.get('name')}  "
+                    f"model={_text(disk.get('model'))[:22]:22s}  temp={disk.get('temp')}C  "
+                    f"status={_text(disk.get('status')):8s}  smart={_text(disk.get('smart_status')):8s}  "
+                    f"allocation_role={disk.get('allocation_role')}  size_total={total / 1024 ** 3:.1f}GB"
+                )
+
+            print("\n--- volumes[] 关键字段 ---")
+            for volume in data.get("volumes", []):
+                size = volume.get("size", {})
+                total_b = int(size.get("total", "0") or 0)
+                used_b = int(size.get("used", "0") or 0)
+                print(
+                    f"  vol={_text(volume.get('id')):12s}  path={_text(volume.get('vol_path')):10s}  "
+                    f"raidType={_text(volume.get('raidType')):10s}  status={_text(volume.get('status')):8s}  "
+                    f"pool={_text(volume.get('pool_path')):10s}  used={used_b / 1024 ** 3:.1f}GB / "
+                    f"total={total_b / 1024 ** 3:.1f}GB  ({used_b / max(total_b, 1) * 100:.0f}%)"
+                )
+
+            print("\n--- storagePools[] (磁盘池) ---")
+            for pool in data.get("storagePools", []):
+                print(
+                    f"  pool={_text(pool.get('pool_name')):10s}  used_by={_text(pool.get('used_by')):16s}  "
+                    f"raidType={_text(pool.get('raid_type')):10s}  disks={pool.get('disks', [])}"
+                )
+    except (SynoError, HttpClientError) as exc:
+        print(f"错误: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        client.logout()
+    print("\nDone.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
