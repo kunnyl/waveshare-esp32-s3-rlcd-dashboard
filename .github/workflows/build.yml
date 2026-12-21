@@ -2,6 +2,8 @@ name: Build
 
 on:
   workflow_dispatch:
+  release:
+    types: [published]
 
 permissions:
   contents: read
@@ -15,3 +17,73 @@ jobs:
       artifact_name: rlcd-firmware
       python_version: '3.11'
       artifact_retention_days: 30
+
+  publish-release:
+    name: Publish release firmware
+    if: github.event_name == 'release' && github.event.action == 'published'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+
+      - name: Install esptool
+        env:
+          ESPTOOL_VERSION: '5.4.0'
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check "esptool==${ESPTOOL_VERSION}"
+
+      - name: Download firmware artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          rm -rf dist
+          mkdir -p dist/artifact
+          gh run download "$RUN_ID" --repo "$REPOSITORY" --name rlcd-firmware --dir dist/artifact
+
+      - name: Merge firmware
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          case "$RELEASE_TAG" in
+            *[!A-Za-z0-9._-]*)
+              echo "::error::Release Tag 包含文件名不支持的字符: $RELEASE_TAG"
+              exit 1
+              ;;
+          esac
+          output="dist/rlcd-firmware-${RELEASE_TAG}.bin"
+          python scripts/merge_firmware.py \
+            --input-dir dist/artifact \
+            --boot-app0 scripts/boot_app0.bin \
+            --output "$output" \
+            --sha256-file "${output}.sha256"
+          {
+            echo "OUTPUT_BIN=${output}"
+            echo "OUTPUT_SHA256=${output}.sha256"
+          } >> "$GITHUB_ENV"
+
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          gh release upload "$RELEASE_TAG" "$OUTPUT_BIN" "$OUTPUT_SHA256" \
+            --repo "$REPOSITORY"
