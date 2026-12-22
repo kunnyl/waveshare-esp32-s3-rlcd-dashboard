@@ -423,8 +423,11 @@ static void syno_task(void*) {
         }
 
         if (!s_wifi || !s_wifi->isConnected()) {
-            vTaskDelay(pdMS_TO_TICKS(2000));
-            continue;
+            if (!ensure_wifi()) {
+                Serial.println("[Syno] waiting for WiFi...");
+                vTaskDelay(pdMS_TO_TICKS(3000));
+                continue;
+            }
         }
 
         bool any_ok = false;
