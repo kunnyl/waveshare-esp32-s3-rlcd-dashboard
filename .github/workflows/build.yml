@@ -2,6 +2,9 @@ name: Build
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [master]
+    types: [opened, synchronize, reopened]
   release:
     types: [published]
 
@@ -16,7 +19,7 @@ jobs:
       environments: esp32-s3-devkitm-1
       artifact_name: rlcd-firmware
       python_version: '3.11'
-      artifact_retention_days: 30
+      artifact_retention_days: ${{ github.event_name == 'pull_request' && 1 || 7 }}
 
   publish-release:
     name: Publish release firmware
