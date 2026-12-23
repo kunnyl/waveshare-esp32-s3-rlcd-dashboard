@@ -13,6 +13,7 @@
 #include "../utils/lunar.h"
 
 #include <freertos/task.h>
+#include <esp_heap_caps.h>
 
 extern "C" {
 
@@ -146,7 +147,12 @@ static void weather_task(void*) {
             if (freeHeap < 80 * 1024) {
                 static uint32_t lastLogMs = 0;
                 if (now - lastLogMs > 30000) {
-                    Serial.printf("[Weather] Low memory %u bytes, skip fetch\n", freeHeap);
+                    size_t largestInternal = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+                    size_t largestDma = heap_caps_get_largest_free_block(MALLOC_CAP_DMA);
+                    Serial.printf("[Weather] Low memory free=%lu largest=%lu dma_largest=%lu, skip fetch\n",
+                        (unsigned long)freeHeap,
+                        (unsigned long)largestInternal,
+                        (unsigned long)largestDma);
                     lastLogMs = now;
                 }
                 shouldFetch = false;
@@ -168,7 +174,10 @@ static void weather_task(void*) {
                     }
                     pendingNtpSync = false;
                 }
-                Serial.println("[Weather] Fetching...");
+                Serial.printf("[Weather] Fetching... internal_free=%lu largest=%lu dma_largest=%lu\n",
+                    (unsigned long)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                    (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                    (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
                 ctx->lock();
                 ntp->getTime(ctx->local);
                 bool ok = api->fetch(*ctx);
