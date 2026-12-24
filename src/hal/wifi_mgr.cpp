@@ -1,6 +1,7 @@
 #include "wifi_mgr.h"
 #include "wifi_portal.h"
 #include "../core/app_event_group.h"
+#include "esp_mac.h"
 
 #ifndef WIFI_SSID
 #define WIFI_SSID ""
@@ -23,7 +24,7 @@ void WifiMgr::begin(DeviceConfig& cfg) {
 
 String WifiMgr::getPortalSSID() {
     uint8_t mac[6];
-    WiFi.macAddress(mac);
+    esp_read_mac(mac, ESP_MAC_WIFI_STA);
     char suffix[5];
     snprintf(suffix, sizeof(suffix), "%02X%02X", mac[4], mac[5]);
     return String("Dashboard-") + suffix;
