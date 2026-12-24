@@ -74,18 +74,34 @@ static bool tryLoadConfig() {
 static void runConfigPortal() {
     String ssid = wifiMgr.getPortalSSID();
     const char* ip = "192.168.4.1";
+    char detail[128];
 
     Serial.println("[Portal] SSID: " + ssid);
     Serial.println("[Portal] IP: " + String(ip));
 
+    snprintf(detail, sizeof(detail), "1. 连接 WiFi: %s\n2. 浏览器打开: %s",
+             ssid.c_str(), ip);
+    BootScreen::show("配网模式", detail);
     bool ok = wifiMgr.startConfigPortal();
     if (ok) {
+        BootScreen::updateStatus("配置已保存，正在重启...");
         Serial.println("[Config] Saving new config...");
         configStore.save(deviceConfig);
         Serial.println("[Config] Saved! Rebooting...");
         delay(500);
         ESP.restart();
+        return;
     }
+
+    if (pageMgr.pageCount() > 0) {
+        BootScreen::finish();
+        display.loop();
+    } else {
+        BootScreen::updateStatus("配网已退出");
+        BootScreen::updateDetail("长按 S1+BOOT 可重新进入配网");
+        display.loop();
+    }
+    Serial.println("[Portal] Closed without saving");
 }
 
 static void fillDataContextSync() {
@@ -187,12 +203,6 @@ void setup() {
     bool connected = wifiMgr.connect(15000);
     if (!connected) {
         Serial.println("[Init] WiFi not connected, starting portal...");
-        BootScreen::updateStatus("配置门户已启动");
-        String ssid = wifiMgr.getPortalSSID();
-        String line1 = "1. 连接 WiFi: " + ssid;
-        String line2 = "2. 浏览器打开: 192.168.4.1";
-        String msg = line1 + "\n" + line2;
-        BootScreen::updateDetail(msg.c_str());
         runConfigPortal();
         return;
     }

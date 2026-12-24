@@ -12,6 +12,8 @@ public:
     static void finish();
 
 private:
+    static lv_obj_t* s_screen;
+    static lv_obj_t* s_prevScreen;
     static lv_obj_t* s_lbl_status;
     static lv_obj_t* s_lbl_detail;
 };
