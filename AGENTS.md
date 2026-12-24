@@ -94,42 +94,28 @@
 
 ### 8.1 本地参考资料
 
-本地参考资料已从 Git 仓库中移除，独立保存在项目外，不属于版本管理范围。
-
-参考资料根目录：
-`D:\Code\project\waveshareESP32-S3-RLCD-4.2\reference`
+本地参考资料独立保存在仓库根目录的 `reference/` 下，已通过 `.gitignore` 排除，不属于版本管理范围。
 
 | 资料 | 相对路径 | 用途 |
 |---|---|---|
-| Waveshare 官方示例 | `examples/` | 外围器件、驱动及初始化 |
-| 官方驱动库 | `libraries/` | 硬件驱动及依赖 |
-| 原理图与规格书 | `docs/` | 引脚、电气参数及板级连接 |
-| wickenzh 成熟项目 | `wickenzh/` | LVGL v9、Bitmap、显示流程 |
+| Waveshare 官方示例 | `Waveshare official/examples/` | 官方外设示例：WiFi、I2C、音频、SD 卡、LVGL 等 |
+| Waveshare 官方驱动库 | `Waveshare official/libraries/` | LVGL、SensorLib、U8g2 等官方依赖及配置 |
+| 原理图与规格书 | `Waveshare official/docs/` | 开发板原理图，ESP32-S3、ES8311、PCF85063、SHTC3、ST7305 规格书 |
+| wickenzh 成熟项目 | `wickenzh/` | 同硬件 ESP-IDF 实现：LVGL、显示、内存管理、应用架构参考 |
+| yoradio 开源项目 | `yoradio/yoRadio/` | 网络收音机实现参考（来源：https://github.com/e2002/yoradio），涵盖音频解码、I²S、ES8311 与电台管理 |
 
 使用规则：
 - 使用前先检查资料目录和目标文件是否实际存在。
 - 不得假设本地参考资料一定完整。
-- 本地资料不存在时，使用官方在线文档或成熟项目作为补充。
-- 不得将外置参考资料复制回 Git 仓库或提交到远程仓库，除非用户明确要求。
+- 不得将参考资料复制回 Git 仓库或提交到远程仓库，除非用户明确要求。
 
-### 8.2 在线参考项目
+### 8.2 使用原则
 
-|项目 / 资料|地址|主要用途|
-|---|---|---|
-|Waveshare 官方文档| https://docs.waveshare.net/ESP32-S3-RLCD-4.2/ |开发板硬件规格、外围器件、引脚定义及官方开发资料|
-|Waveshare 官方设备页| https://hub.waveshare.net/devices/ESP32-S3-RLCD-4.2|产品硬件信息及官方资源入口|
-|wickenzh ESP 32-S 3-RLCD| https://github.com/wickenzh/ESP32-S3-RLCD-4.2 |LVGL、Bitmap、自定义界面、显示驱动及完整应用实现|
-|wickenzh Host Web| https://github.com/wickenzh/ESP32-S3-RLCD-4.2/tree/main/host_web |RLCD 图像处理、显示预览及 Web 辅助工具|
-|RLCD-Radio| https://github.com/yangxuan8282/RLCD-Radio|网络收音机专项参
-
-### 8.3 使用原则
-
-- 硬件规格、引脚、电气参数及外围器件：优先参考 Waveshare 官方文档和官方示例。    
-- LVGL v 9、显示界面、Bitmap 和图形资源：优先研究 wickenzh 项目，结合当前工程实际版本和架构实现。    
-- RLCD 界面预览与显示效果验证：可研究 Syna Simulator 和 wickenzh Host Web，不得假设两者属于同一个项目或具有相同功能。    
-- 网络收音机、音频解码、网络流播放、ES 8311、I²S 及电台管理：优先研究 RLCD-Radio，重点参考其与当前开发板匹配的硬件实现。    
-- 参考项目仅作为技术实现参考，不得直接照搬整个工程、替换当前项目框架或覆盖现有配置。    
-- 引入第三方代码或依赖前，必须检查其许可证、依赖版本、硬件适配情况及资源占用。    
+- 硬件规格、引脚、电气参数及外围器件：优先参考 `Waveshare official/` 下的官方文档、示例与驱动库。
+- LVGL、显示界面、Bitmap、内存管理与图形资源：优先研究 `wickenzh/` 项目，结合当前工程实际版本和架构实现。
+- 网络收音机、音频解码、网络流播放、ES8311、I²S 及电台管理：优先研究 `yoradio/yoRadio/`，重点参考其音频链路实现并对照当前开发板硬件。
+- 参考项目仅作为技术实现参考，不得直接照搬整个工程、替换当前项目框架或覆盖现有配置。
+- 引入第三方代码或依赖前，必须检查其许可证、依赖版本、硬件适配情况及资源占用。
 - 所有参考项目均应先检查实际源码和实现方式，再决定是否适用于当前工程；不得仅凭 README 或项目名称推断兼容性。
 
 ## 9. Git 版本管理与 GitHub 同步

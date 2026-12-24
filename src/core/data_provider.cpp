@@ -10,6 +10,28 @@
 
 static const char* kCityCode = "101010100";
 
+// Sequential weather/HTTP requests share one PSRAM workspace instead of
+// keeping ~39KB of URL/payload buffers in internal .bss.
+struct HttpTextWorkspace {
+    char url[512];
+    char payload[16384];
+};
+
+static HttpTextWorkspace* http_text_workspace() {
+    static HttpTextWorkspace* s_ws = nullptr;
+    if (!s_ws) {
+        s_ws = static_cast<HttpTextWorkspace*>(
+            heap_caps_malloc(sizeof(HttpTextWorkspace), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (!s_ws) {
+            Serial.println("[HTTP] PSRAM workspace alloc failed");
+        } else {
+            Serial.printf("[HTTP] PSRAM workspace ready: %u bytes\n",
+                (unsigned)sizeof(HttpTextWorkspace));
+        }
+    }
+    return s_ws;
+}
+
 static bool gzip_payload_range(const uint8_t *data, size_t len,
                                size_t *payload_offset, size_t *payload_len) {
     if (!data || !payload_offset || !payload_len) return false;
@@ -199,24 +221,24 @@ static bool fetch_open_meteo(DataContext& ctx, DeviceConfig& cfg) {
         return false;
     }
 
-    static char url[256];
-    snprintf(url, sizeof(url),
+    HttpTextWorkspace* ws = http_text_workspace();
+    if (!ws) return false;
+    snprintf(ws->url, sizeof(ws->url),
         "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,relative_humidity_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min&timezone=Asia%%2FShanghai",
         lat, lon);
 
     Serial.printf("[Weather] Open-Meteo GET\n");
 
-    static char payload[1024];
-    if (!http_get_text(url, payload, sizeof(payload))) {
+    if (!http_get_text(ws->url, ws->payload, sizeof(ws->payload))) {
         Serial.println("[Weather] Open-Meteo HTTP failed");
         return false;
     }
 
     ArduinoJson::DynamicJsonDocument doc(512);
-    DeserializationError err = deserializeJson(doc, payload);
+    DeserializationError err = deserializeJson(doc, ws->payload);
     if (err) {
         Serial.printf("[Weather] Open-Meteo JSON error: %s\n", err.c_str());
-        Serial.printf("[Weather] payload head: %.100s\n", payload);
+        Serial.printf("[Weather] payload head: %.100s\n", ws->payload);
         return false;
     }
 
@@ -265,34 +287,34 @@ static bool fetch_qweather(DataContext& ctx, DeviceConfig& cfg) {
         return false;
     }
 
-    static char url[512];
+    HttpTextWorkspace* ws = http_text_workspace();
+    if (!ws) return false;
     if (cfg.locationId[0]) {
-        snprintf(url, sizeof(url),
+        snprintf(ws->url, sizeof(ws->url),
             "https://%s/v7/weather/now?location=%s&key=%s",
             cfg.qweatherHost, cfg.locationId, cfg.qweatherKey);
     } else if (cfg.latitude != 0.0f || cfg.longitude != 0.0f) {
-        snprintf(url, sizeof(url),
+        snprintf(ws->url, sizeof(ws->url),
             "https://%s/v7/weather/now?location=%.4f,%.4f&key=%s",
             cfg.qweatherHost, cfg.latitude, cfg.longitude, cfg.qweatherKey);
     } else {
-        snprintf(url, sizeof(url),
+        snprintf(ws->url, sizeof(ws->url),
             "https://%s/v7/weather/now?location=%s&key=%s",
             cfg.qweatherHost, kCityCode, cfg.qweatherKey);
     }
 
     Serial.printf("[Weather] QWeather GET https://%s\n", cfg.qweatherHost);
 
-    static char payload[4096];
-    if (!http_get_text(url, payload, sizeof(payload))) {
+    if (!http_get_text(ws->url, ws->payload, sizeof(ws->payload))) {
         Serial.println("[Weather] QWeather HTTP failed");
         return false;
     }
 
     ArduinoJson::DynamicJsonDocument doc(2048);
-    DeserializationError err = deserializeJson(doc, payload);
+    DeserializationError err = deserializeJson(doc, ws->payload);
     if (err) {
         Serial.printf("[Weather] QWeather JSON error: %s\n", err.c_str());
-        Serial.printf("[Weather] payload head: %.100s\n", payload);
+        Serial.printf("[Weather] payload head: %.100s\n", ws->payload);
         return false;
     }
 
@@ -340,12 +362,10 @@ static bool fetch_qweather(DataContext& ctx, DeviceConfig& cfg) {
 
     // 7d forecast
     {
-        static char url7d[512];
-        static char payload7d[8192];
-        build_qw_url(url7d, sizeof(url7d), "/v7/weather/7d");
-        if (http_get_text(url7d, payload7d, sizeof(payload7d))) {
+        build_qw_url(ws->url, sizeof(ws->url), "/v7/weather/7d");
+        if (http_get_text(ws->url, ws->payload, sizeof(ws->payload))) {
     ArduinoJson::DynamicJsonDocument doc7(8192);
-            DeserializationError derr = deserializeJson(doc7, payload7d);
+            DeserializationError derr = deserializeJson(doc7, ws->payload);
             if (!derr) {
                 JsonArray daily = doc7["daily"];
                 int n = daily.isNull() ? 0 : daily.size();
@@ -386,8 +406,8 @@ static bool fetch_qweather(DataContext& ctx, DeviceConfig& cfg) {
                     }
                     const char* wd = daily[i]["windDirDay"];
                     if (wd) snprintf(ctx.forecast[i].windDir, sizeof(ctx.forecast[i].windDir), "%s", wd);
-                    const char* ws = daily[i]["windScaleDay"];
-                    if (ws) snprintf(ctx.forecast[i].windScale, sizeof(ctx.forecast[i].windScale), "%s", ws);
+                    const char* wind_scale = daily[i]["windScaleDay"];
+                    if (wind_scale) snprintf(ctx.forecast[i].windScale, sizeof(ctx.forecast[i].windScale), "%s", wind_scale);
                     ctx.forecast[i].humidity = daily[i]["humidity"].as<int>();
                     if (ctx.forecast[i].humidity == 0 && i == 0)
                         ctx.forecast[i].humidity = (int)ctx.weatherHumidity;
@@ -405,15 +425,13 @@ static bool fetch_qweather(DataContext& ctx, DeviceConfig& cfg) {
 
     // Air quality: /airquality/v1/current/{lat}/{lon} + key param
     {
-        static char urlAir[256];
-        static char payloadAir[4096];
-        snprintf(urlAir, sizeof(urlAir),
+        snprintf(ws->url, sizeof(ws->url),
             "https://%s/airquality/v1/current/%.4f/%.4f?lang=zh&key=%s",
             cfg.qweatherHost, cfg.latitude, cfg.longitude, cfg.qweatherKey);
-        Serial.printf("[Weather] air url: %s\n", urlAir);
-        if (http_get_text(urlAir, payloadAir, sizeof(payloadAir))) {
+        Serial.printf("[Weather] air url: %s\n", ws->url);
+        if (http_get_text(ws->url, ws->payload, sizeof(ws->payload))) {
     ArduinoJson::DynamicJsonDocument docAir(4096);
-            DeserializationError derr = deserializeJson(docAir, payloadAir);
+            DeserializationError derr = deserializeJson(docAir, ws->payload);
             if (!derr) {
                 JsonArray indexes = docAir["indexes"];
                 if (!indexes.isNull() && indexes.size() > 0) {
@@ -432,7 +450,7 @@ static bool fetch_qweather(DataContext& ctx, DeviceConfig& cfg) {
                         ctx.air.aqi, ctx.air.category,
                         idx["code"] | "unknown");
                 } else {
-                    Serial.printf("[Weather] air no indexes resp=%.200s\n", payloadAir);
+                    Serial.printf("[Weather] air no indexes resp=%.200s\n", ws->payload);
                 }
             } else {
                 Serial.printf("[Weather] air json error: %s\n", derr.c_str());
@@ -444,15 +462,13 @@ static bool fetch_qweather(DataContext& ctx, DeviceConfig& cfg) {
 
     // Weather warnings: NEW /weatheralert/v1/current/{lat}/{lon}
     {
-        static char urlWarn[256];
-        static char payloadWarn[16384];
-        snprintf(urlWarn, sizeof(urlWarn),
+        snprintf(ws->url, sizeof(ws->url),
             "https://%s/weatheralert/v1/current/%.4f/%.4f?key=%s",
             cfg.qweatherHost, cfg.latitude, cfg.longitude, cfg.qweatherKey);
-        Serial.printf("[Weather] alert url: %s\n", urlWarn);
-        if (http_get_text(urlWarn, payloadWarn, sizeof(payloadWarn))) {
+        Serial.printf("[Weather] alert url: %s\n", ws->url);
+        if (http_get_text(ws->url, ws->payload, sizeof(ws->payload))) {
     ArduinoJson::DynamicJsonDocument docWarn(8192);
-            DeserializationError derr = deserializeJson(docWarn, payloadWarn);
+            DeserializationError derr = deserializeJson(docWarn, ws->payload);
             if (!derr) {
                 JsonArray alerts = docWarn["alerts"];
                 int n = alerts.isNull() ? 0 : alerts.size();
@@ -477,24 +493,22 @@ static bool fetch_qweather(DataContext& ctx, DeviceConfig& cfg) {
 
     // Sunrise/Sunset: /v7/astronomy/sun — separate API!
     {
-        static char urlSun[512];
-        static char payloadSun[1024];
         char today[16];
         snprintf(today, sizeof(today), "%04d%02d%02d",
             ctx.local.tm_year + 1900, ctx.local.tm_mon + 1, ctx.local.tm_mday);
         if (cfg.locationId[0]) {
-            snprintf(urlSun, sizeof(urlSun),
+            snprintf(ws->url, sizeof(ws->url),
                 "https://%s/v7/astronomy/sun?location=%s&key=%s&date=%s",
                 cfg.qweatherHost, cfg.locationId, cfg.qweatherKey, today);
         } else {
-            snprintf(urlSun, sizeof(urlSun),
+            snprintf(ws->url, sizeof(ws->url),
                 "https://%s/v7/astronomy/sun?location=%.4f,%.4f&key=%s&date=%s",
                 cfg.qweatherHost, cfg.latitude, cfg.longitude, cfg.qweatherKey, today);
         }
-        Serial.printf("[Weather] sun url: %s\n", urlSun);
-        if (http_get_text(urlSun, payloadSun, sizeof(payloadSun))) {
+        Serial.printf("[Weather] sun url: %s\n", ws->url);
+        if (http_get_text(ws->url, ws->payload, sizeof(ws->payload))) {
     ArduinoJson::DynamicJsonDocument docSun(512);
-            DeserializationError derr = deserializeJson(docSun, payloadSun);
+            DeserializationError derr = deserializeJson(docSun, ws->payload);
             if (!derr) {
                 const char* code = docSun["code"];
                 if (code && strcmp(code, "200") == 0) {
@@ -570,20 +584,20 @@ static bool fetch_tianapi_almanac(DataContext& ctx, DeviceConfig& cfg) {
     Serial.printf("[Almanac] GET date=%s (last_valid=%s)\n",
         date_str, ctx.almanacDate[0] ? ctx.almanacDate : "none");
 
-    static char url[256];
-    snprintf(url, sizeof(url),
+    HttpTextWorkspace* ws = http_text_workspace();
+    if (!ws) return false;
+    snprintf(ws->url, sizeof(ws->url),
         "https://apis.tianapi.com/lunar/index?key=%s&date=%s",
         cfg.almanacKey, date_str);
 
-    static char payload[1536];
-    if (!http_get_text(url, payload, sizeof(payload))) {
+    if (!http_get_text(ws->url, ws->payload, sizeof(ws->payload))) {
         Serial.println("[Almanac] HTTP failed, cooldown 2h");
         s_lastFailMs = nowMs;
         return false;
     }
 
     ArduinoJson::DynamicJsonDocument doc(2048);
-    auto err = ArduinoJson::deserializeJson(doc, payload);
+    auto err = ArduinoJson::deserializeJson(doc, ws->payload);
     if (err) {
         Serial.printf("[Almanac] JSON error: %s, cooldown 2h\n", err.c_str());
         s_lastFailMs = nowMs;
