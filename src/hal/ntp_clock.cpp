@@ -5,7 +5,7 @@
 NtpClock::NtpClock() : synced(false), lastSyncEpoch(0) {}
 
 void NtpClock::begin() {
-    configTime(8 * 3600, 0, "pool.ntp.org", "time.nist.gov", "ntp.aliyun.com");
+    configTime(8 * 3600, 0, "ntp.aliyun.com", "cn.pool.ntp.org", "time.cloudflare.com");
     Serial.println("[NTP] configTime done, syncing...");
 }
 
