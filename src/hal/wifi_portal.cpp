@@ -9,6 +9,7 @@
 #include <cstring>
 #include <cstdio>
 #include <string>
+#include <cstdlib>
 
 DeviceConfig* WifiPortal::s_config = nullptr;
 httpd_handle_t WifiPortal::s_server = nullptr;
@@ -17,8 +18,8 @@ int WifiPortal::s_save_status = 0;
 
 namespace {
 
-constexpr size_t kHtmlBufSize = 24576;
-constexpr size_t kPostBufSize = 2048;
+constexpr size_t kHtmlBufSize = 32768;
+constexpr size_t kPostBufSize = 4096;
 constexpr size_t kMaxApCount = 32;
 
 void html_append(char* html, size_t html_len, const char* fmt, ...) {
@@ -73,6 +74,28 @@ std::string get_form_value(const std::string& body, const std::string& key) {
     size_t end = body.find('&', pos);
     if (end == std::string::npos) end = body.size();
     return url_decode(body.substr(pos, end - pos));
+}
+
+std::string normalize_pve_host(std::string host) {
+    auto is_space = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
+    while (!host.empty() && is_space(host.front())) host.erase(host.begin());
+    while (!host.empty() && is_space(host.back())) host.pop_back();
+    if (host.rfind("https://", 0) == 0) host.erase(0, 8);
+    else if (host.rfind("http://", 0) == 0) host.erase(0, 7);
+    while (!host.empty() && host.back() == '/') host.pop_back();
+    return host;
+}
+
+bool parse_port_value(const std::string& text, int default_port, int* out) {
+    if (text.empty()) {
+        *out = default_port;
+        return true;
+    }
+    char* end = nullptr;
+    long value = strtol(text.c_str(), &end, 10);
+    if (!end || *end != '\0' || value <= 0 || value > 65535) return false;
+    *out = static_cast<int>(value);
+    return true;
 }
 
 void append_wifi_scan_list(char* html, size_t html_len) {
@@ -136,6 +159,18 @@ esp_err_t root_get_handler(httpd_req_t* req) {
     }
     std::string safe_syno_user = WifiPortal::s_config ? html_escape(WifiPortal::s_config->synoUser) : "";
 
+    std::string safe_pve_host = WifiPortal::s_config ? html_escape(WifiPortal::s_config->pveHost) : "";
+    char pve_port_buf[16] = "8006";
+    const char* pve_tls_checked = "";
+    std::string safe_pve_token_id = WifiPortal::s_config ? html_escape(WifiPortal::s_config->pveTokenId) : "";
+    if (WifiPortal::s_config) {
+        if (WifiPortal::s_config->pvePort > 0) {
+            snprintf(pve_port_buf, sizeof(pve_port_buf), "%u",
+                     static_cast<unsigned>(WifiPortal::s_config->pvePort));
+        }
+        if (WifiPortal::s_config->pveTlsVerify) pve_tls_checked = "checked";
+    }
+
     html_append(html, kHtmlBufSize,
         "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
@@ -156,6 +191,8 @@ esp_err_t root_get_handler(httpd_req_t* req) {
         safe_city.c_str(),
         safe_syno_host.c_str(), syno_port_buf, safe_syno_user.c_str(),
         syno_https_checked, syno_dkport_buf,
+        safe_pve_host.c_str(), pve_port_buf, safe_pve_token_id.c_str(),
+        pve_tls_checked,
         safe_alm.c_str());
     if (WifiPortal::s_config && strcmp(WifiPortal::s_config->weatherSource, "open_meteo") == 0) {
         html_append(html, kHtmlBufSize,
@@ -240,10 +277,31 @@ esp_err_t save_post_handler(httpd_req_t* req) {
     std::string syno_https_s = get_form_value(body, "syno_https");
     std::string syno_dkport_s = get_form_value(body, "syno_dkport");
 
+    std::string pve_host = get_form_value(body, "pve_host");
+    std::string pve_port_s = get_form_value(body, "pve_port");
+    std::string pve_token_id = get_form_value(body, "pve_token_id");
+    std::string pve_token_secret = get_form_value(body, "pve_token_secret");
+    std::string pve_tls_verify_s = get_form_value(body, "pve_tls_verify");
+
     if (ssid.empty()) {
         WifiPortal::s_save_status = 3;
         return send_result_page(req, "配置信息不完整",
             "请至少填写 Wi-Fi 名称。", "提示");
+    }
+
+    pve_host = normalize_pve_host(pve_host);
+    int pve_port = 8006;
+    if (!parse_port_value(pve_port_s, 8006, &pve_port)) {
+        WifiPortal::s_save_status = 3;
+        return send_result_page(req, "PVE 配置无效",
+            "PVE 端口必须是 1-65535 之间的数字。", "提示");
+    }
+    if (pve_host.size() >= sizeof(WifiPortal::s_config->pveHost) ||
+        pve_token_id.size() >= sizeof(WifiPortal::s_config->pveTokenId) ||
+        (!pve_token_secret.empty() && pve_token_secret.size() >= sizeof(WifiPortal::s_config->pveTokenSecret))) {
+        WifiPortal::s_save_status = 3;
+        return send_result_page(req, "PVE 配置过长",
+            "PVE 地址、Token ID 或 Token Secret 超出长度限制。", "提示");
     }
 
     if (WifiPortal::s_config) {
@@ -285,6 +343,18 @@ esp_err_t save_post_handler(httpd_req_t* req) {
         } else {
             WifiPortal::s_config->synoDockerPort = 0;
         }
+
+        strncpy(WifiPortal::s_config->pveHost, pve_host.c_str(), sizeof(WifiPortal::s_config->pveHost) - 1);
+        WifiPortal::s_config->pveHost[sizeof(WifiPortal::s_config->pveHost) - 1] = '\0';
+        WifiPortal::s_config->pvePort = static_cast<uint16_t>(pve_port);
+        strncpy(WifiPortal::s_config->pveTokenId, pve_token_id.c_str(), sizeof(WifiPortal::s_config->pveTokenId) - 1);
+        WifiPortal::s_config->pveTokenId[sizeof(WifiPortal::s_config->pveTokenId) - 1] = '\0';
+        if (!pve_token_secret.empty()) {
+            strncpy(WifiPortal::s_config->pveTokenSecret, pve_token_secret.c_str(),
+                    sizeof(WifiPortal::s_config->pveTokenSecret) - 1);
+            WifiPortal::s_config->pveTokenSecret[sizeof(WifiPortal::s_config->pveTokenSecret) - 1] = '\0';
+        }
+        WifiPortal::s_config->pveTlsVerify = (pve_tls_verify_s == "1");
     }
 
     WifiPortal::s_save_status = 1;

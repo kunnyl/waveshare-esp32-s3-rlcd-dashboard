@@ -9,4 +9,5 @@ public:
     virtual uint32_t refreshInterval() const = 0;
     virtual bool needsDataRefresh() const { return false; }
     virtual bool isMonitoringPage() const { return false; }
+    virtual bool isPvePage() const { return false; }
 };

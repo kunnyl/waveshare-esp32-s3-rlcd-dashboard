@@ -329,9 +329,38 @@ inline constexpr char kFormHtml[] = R"PORTAL(
       <p class='hint'>需群晖侧部署 docker-socket-proxy 容器暴露 TCP 端口。</p>
     </div>
   </div>
-  <div class='form-section section-offline'>
+  <div class='form-section section-pve'>
     <div class='section-heading'>
       <span class='section-index'>04</span>
+      <div><h2>PVE 虚拟化 <em>选填</em></h2><p>启用 PVE 监控页，需 API Token</p></div>
+    </div>
+    <div class='field'>
+      <label for='pve-host'>PVE 地址</label>
+      <input id='pve-host' name='pve_host' placeholder='例如：192.168.1.5' value='%s' autocomplete='off'>
+      <p class='hint'>只填写 IP 或域名，不含 https://；设备始终使用 HTTPS 连接。</p>
+    </div>
+    <div class='field'>
+      <label for='pve-port'>PVE 端口</label>
+      <input id='pve-port' name='pve_port' placeholder='默认 8006' value='%s' autocomplete='off'>
+    </div>
+    <div class='field'>
+      <label for='pve-token-id'>API Token ID</label>
+      <input id='pve-token-id' name='pve_token_id' placeholder='例如：root@pam!dashboard' value='%s' autocomplete='off'>
+      <p class='hint'>在 PVE 的“数据中心 → 权限 → API 令牌”创建，填写完整 Token ID。</p>
+    </div>
+    <div class='field'>
+      <label for='pve-token-secret'>API Token Secret</label>
+      <input id='pve-token-secret' name='pve_token_secret' placeholder='请输入 Token Secret' type='password' autocomplete='new-password'>
+      <p class='hint'>Secret 不会回显；留空表示保持已保存的 Token Secret。</p>
+    </div>
+    <div class='field'>
+      <label style='display:flex;align-items:center;gap:8px'><input id='pve-tls-verify' type='checkbox' name='pve_tls_verify' value='1' %s style='width:18px;height:18px;padding:0;margin:0'> 校验 PVE HTTPS 证书</label>
+      <p class='hint'>自签名证书请保持不勾选。</p>
+    </div>
+  </div>
+  <div class='form-section section-offline'>
+    <div class='section-heading'>
+      <span class='section-index'>05</span>
       <div><h2>应用服务</h2><p>老黄历与附加功能</p></div>
     </div>
     <div class='field'>

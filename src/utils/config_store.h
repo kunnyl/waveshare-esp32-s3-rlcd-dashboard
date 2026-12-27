@@ -30,6 +30,12 @@ struct DeviceConfig {
     bool synoUseHTTPS = false;
     uint16_t synoDockerPort = 0;
 
+    char pveHost[64] = "";
+    uint16_t pvePort = 8006;
+    char pveTokenId[128] = "";
+    char pveTokenSecret[128] = "";
+    bool pveTlsVerify = false;
+
     uint8_t pageEnabledMask = kAllPagesMask;
 
     bool usbPowered = true;
@@ -65,6 +71,12 @@ public:
         prefs.getString("syno_pass", cfg.synoPasswd, sizeof(cfg.synoPasswd));
         cfg.synoUseHTTPS = prefs.getBool("syno_https", false);
         cfg.synoDockerPort = prefs.getUShort("syno_dkport", 0);
+        prefs.getString("pve_host", cfg.pveHost, sizeof(cfg.pveHost));
+        cfg.pvePort = prefs.getUShort("pve_port", 8006);
+        if (cfg.pvePort == 0) cfg.pvePort = 8006;
+        prefs.getString("pve_tokid", cfg.pveTokenId, sizeof(cfg.pveTokenId));
+        prefs.getString("pve_toksec", cfg.pveTokenSecret, sizeof(cfg.pveTokenSecret));
+        cfg.pveTlsVerify = prefs.getBool("pve_tlsv", false);
         cfg.pageEnabledMask = prefs.getUChar("page_mask", DeviceConfig::kAllPagesMask);
         if (cfg.pageEnabledMask == 0) cfg.pageEnabledMask = DeviceConfig::kAllPagesMask;
         cfg.pageEnabledMask &= DeviceConfig::kAllPagesMask;
@@ -95,6 +107,11 @@ public:
         prefs.putString("syno_pass", cfg.synoPasswd);
         prefs.putBool("syno_https", cfg.synoUseHTTPS);
         prefs.putUShort("syno_dkport", cfg.synoDockerPort);
+        prefs.putString("pve_host", cfg.pveHost);
+        prefs.putUShort("pve_port", cfg.pvePort);
+        prefs.putString("pve_tokid", cfg.pveTokenId);
+        prefs.putString("pve_toksec", cfg.pveTokenSecret);
+        prefs.putBool("pve_tlsv", cfg.pveTlsVerify);
         prefs.putUChar("page_mask", cfg.pageEnabledMask);
         prefs.putBool("initialized", true);
         Serial.printf("[ConfigStore] saved ssid=%s location=%s init=%d\n",

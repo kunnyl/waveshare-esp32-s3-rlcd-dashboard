@@ -27,8 +27,16 @@ void PageManager::begin() {
 
 void PageManager::update(DataContext& ctx) {
     if (pages.empty()) return;
-    bool force = (ctx.nas.dirty && pages[activeIdx]->isMonitoringPage());
-    if (force) ctx.nas.dirty = false;
+    bool force = false;
+    if (pages[activeIdx]->isPvePage()) {
+        if (ctx.pve.dirty) {
+            ctx.pve.dirty = false;
+            force = true;
+        }
+    } else if (pages[activeIdx]->isMonitoringPage() && ctx.nas.dirty) {
+        ctx.nas.dirty = false;
+        force = true;
+    }
     uint32_t now = millis();
     uint32_t interval = pages[activeIdx]->refreshInterval();
     if (force || now - lastRenderMs >= interval) {
@@ -45,11 +53,15 @@ void PageManager::nextPage(DataContext& ctx) {
     }
     lastRenderMs = 0;
     ctx.nas.dirty = true;
+    ctx.pve.dirty = true;
     Serial.printf("[PageMgr] nextPage t=%lu -> page %d", millis(), activeIdx);
-    bool isMonitor = pages[activeIdx]->isMonitoringPage();
-    if (isMonitor) app_event_group_set_bits(kSynoPageVisibleBit);
-    else           app_event_group_clear_bits(kSynoPageVisibleBit);
-    Serial.printf("[PageMgr] Switched to page %d monitor=%d\n", activeIdx, isMonitor);
+    bool isPve = pages[activeIdx]->isPvePage();
+    bool isSyno = pages[activeIdx]->isMonitoringPage() && !isPve;
+    if (isSyno) app_event_group_set_bits(kSynoPageVisibleBit);
+    else        app_event_group_clear_bits(kSynoPageVisibleBit);
+    if (isPve)  app_event_group_set_bits(kPvePageVisibleBit);
+    else        app_event_group_clear_bits(kPvePageVisibleBit);
+    Serial.printf("[PageMgr] Switched to page %d syno=%d pve=%d\n", activeIdx, isSyno, isPve);
 }
 
 IPage* PageManager::currentPage() {
