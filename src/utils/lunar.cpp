@@ -53,7 +53,7 @@ int Lunar::getLeapDays(int year) {
 }
 
 int Lunar::getMonthDays(int year, int month) {
-    return (getLunarInfo(year) >> (4 + month - 1)) & 0x1 ? 30 : 29;
+    return (getLunarInfo(year) & (0x10000 >> month)) ? 30 : 29;
 }
 
 int Lunar::getYearDays(int year) {

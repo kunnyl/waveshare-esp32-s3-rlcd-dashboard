@@ -4,13 +4,31 @@
 
 extern lv_font_t zh_font_16;
 
+lv_obj_t* BootScreen::s_screen = nullptr;
+lv_obj_t* BootScreen::s_prevScreen = nullptr;
 lv_obj_t* BootScreen::s_lbl_status = nullptr;
 lv_obj_t* BootScreen::s_lbl_detail = nullptr;
 
 void BootScreen::show(const char* status, const char* detail) {
-    lv_obj_t* screen = lv_scr_act();
-    lv_obj_clean(screen);
+    if (s_screen) {
+        updateStatus(status);
+        updateDetail(detail);
+        return;
+    }
+
+    lv_obj_t* prev = lv_screen_active();
+    lv_obj_t* screen = lv_obj_create(nullptr);
+    if (!screen) return;
+
+    s_prevScreen = prev;
+    s_screen = screen;
+
+    lv_obj_set_size(screen, 400, 300);
     lv_obj_set_style_bg_color(screen, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(screen, 0, 0);
+    lv_obj_set_style_radius(screen, 0, 0);
+    lv_obj_set_style_pad_all(screen, 0, 0);
     lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
 
     lv_obj_t* title = lv_label_create(screen);
@@ -36,6 +54,7 @@ void BootScreen::show(const char* status, const char* detail) {
     lv_obj_set_width(s_lbl_detail, 360);
     lv_obj_align(s_lbl_detail, LV_ALIGN_CENTER, 0, 50);
 
+    lv_screen_load(screen);
     lv_refr_now(nullptr);
 }
 
@@ -54,8 +73,20 @@ void BootScreen::updateDetail(const char* detail) {
 }
 
 void BootScreen::finish() {
-    lv_obj_clean(lv_scr_act());
+    if (!s_screen) return;
+
+    lv_obj_t* old = s_screen;
+    lv_obj_t* prev = s_prevScreen;
+    s_screen = nullptr;
+    s_prevScreen = nullptr;
     s_lbl_status = nullptr;
     s_lbl_detail = nullptr;
-    lv_refr_now(nullptr);
+
+    if (lv_screen_active() == old && prev) {
+        lv_screen_load(prev);
+        lv_refr_now(nullptr);
+    }
+    if (lv_screen_active() != old) {
+        lv_obj_delete(old);
+    }
 }

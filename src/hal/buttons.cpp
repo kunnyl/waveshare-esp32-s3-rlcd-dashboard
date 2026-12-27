@@ -55,20 +55,17 @@ void Buttons::pollLoop() {
     constexpr uint32_t kLongPressMs = LONG_PRESS_MS;
 
     bool s1Pressing = false;
-    bool bootPressing = false;
 
     for (;;) {
         bool s1Now = digitalRead(S1_PIN) == LOW;
         bool bootNow = digitalRead(BOOT_PIN) == LOW;
         uint32_t now = millis();
 
-        if (s1Now != s1Last_ || bootNow != bootLast_) {
-            if (s1Now && !s1Last_) {
+        if (s1Now != s1Last_) {
+            if (s1Now) {
                 s1PressStart_ = now;
                 s1Pressing = true;
-            }
-            if (bootNow && !bootLast_) {
-                bootPressing = true;
+                comboDetected_ = false;
             }
             if (!s1Now && s1Last_ && s1Pressing) {
                 uint32_t dur = now - s1PressStart_;
@@ -91,12 +88,12 @@ void Buttons::pollLoop() {
                     }
                 }
             }
-            if (!bootNow && bootLast_) {
-                bootPressing = false;
-                if (comboDetected_) comboDetected_ = false;
-            }
+        }
 
-            if (s1Pressing && bootPressing && !comboDetected_) {
+        // The combo timer must advance on every poll while both keys are
+        // held; there are no GPIO edges during a steady long press.
+        if (s1Now && bootNow) {
+            if (!comboDetected_) {
                 if (comboPressStart_ == 0) comboPressStart_ = now;
                 if (now - comboPressStart_ >= kLongPressMs) {
                     comboDetected_ = true;
@@ -105,9 +102,8 @@ void Buttons::pollLoop() {
                     xQueueSend(eventQueue_, &ev, 0);
                 }
             }
-            if ((!s1Pressing || !bootPressing) && !comboDetected_) {
-                comboPressStart_ = 0;
-            }
+        } else {
+            comboPressStart_ = 0;
         }
 
         s1Last_ = s1Now;

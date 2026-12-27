@@ -329,32 +329,45 @@ static bool fetch_docker() {
 
 static volatile bool s_syno_fetching = false;
 
-static bool do_full_fetch() {
+struct FullFetchResult {
+    bool storage;
+    bool system;
+    bool utilization;
+    bool docker;
+};
+
+static uint32_t retry_baseline_ms(uint32_t interval, uint32_t retry_delay, uint32_t now) {
+    // Unsigned wrap is intentional: now - last reaches interval again after retry_delay.
+    return now + retry_delay - interval;
+}
+
+static FullFetchResult do_full_fetch() {
     while (s_syno_fetching) vTaskDelay(pdMS_TO_TICKS(100));
     s_syno_fetching = true;
     Serial.println("[Syno] FORCE full fetch");
-    bool stor_ok = false, sys_ok = false, util_ok = false, docker_ok = false;
+    FullFetchResult result = {};
     uint32_t now = millis();
-    if (fetch_storage()) stor_ok = true;
-    if (fetch_system_info()) sys_ok = true;
-    if (fetch_utilization()) util_ok = true;
-    if (fetch_docker()) docker_ok = true;
-    bool all_ok = stor_ok && sys_ok && util_ok;
+    result.storage = fetch_storage();
+    result.system = fetch_system_info();
+    result.utilization = fetch_utilization();
+    result.docker = fetch_docker();
+    bool any_ok = result.storage || result.system || result.utilization || result.docker;
     s_ctx->lock();
-    s_ctx->nas.valid = stor_ok;
-    if (stor_ok) {
+    if (any_ok) {
+        s_ctx->nas.valid = true;
         s_ctx->nas.dirty = true;
         s_ctx->nas.lastFetchMs = now;
         s_ctx->nas.consecutiveFailures = 0;
         Serial.printf("[Syno] FORCE OK stor=%d sys=%d util=%d docker=%d\n",
-            stor_ok, sys_ok, util_ok, docker_ok);
+            result.storage, result.system, result.utilization, result.docker);
     } else {
         s_ctx->nas.consecutiveFailures++;
-        Serial.printf("[Syno] FORCE FAILED storage consecutive=%u\n", s_ctx->nas.consecutiveFailures);
+        Serial.printf("[Syno] FORCE FAILED all consecutive=%lu\n",
+            (unsigned long)s_ctx->nas.consecutiveFailures);
     }
     s_ctx->unlock();
     s_syno_fetching = false;
-    return stor_ok;
+    return result;
 }
 
 static void syno_task(void*) {
@@ -382,43 +395,19 @@ static void syno_task(void*) {
         uint32_t now = millis();
 
         if (force_fetch) {
-            s_ctx->lock();
-            bool have_storage = s_ctx->nas.valid && s_ctx->nas.diskCount > 0;
-            s_ctx->unlock();
-            if (have_storage) {
-                Serial.println("[Syno] FORCE skip - storage already cached");
-                force_fetch = false;
-                last_util = last_sys = last_stor = last_docker = millis();
-                continue;
-            }
             if (!ensure_wifi()) {
                 Serial.println("[Syno] FORCE waiting for WiFi...");
                 vTaskDelay(pdMS_TO_TICKS(3000));
                 continue;
             }
-            while (s_syno_fetching) {
-                Serial.println("[Syno] FORCE waiting for weather_task...");
-                vTaskDelay(pdMS_TO_TICKS(150));
-                s_ctx->lock();
-                bool already = s_ctx->nas.valid && s_ctx->nas.diskCount > 0;
-                s_ctx->unlock();
-                if (already) {
-                    Serial.println("[Syno] FORCE weather_task already got storage");
-                    break;
-                }
-            }
             force_fetch = false;
-            s_syno_fetching = true;
-            Serial.println("[Syno] FORCE storage-only fetch for immediate page show");
-            fetch_storage();
-            s_syno_fetching = false;
-            s_ctx->lock();
-            if (s_ctx->nas.valid) {
-                s_ctx->nas.dirty = true;
-                Serial.println("[Syno] FORCE storage OK - rendering");
-            }
-            s_ctx->unlock();
-            last_stor = millis();
+            Serial.println("[Syno] Page visible -> full fetch");
+            FullFetchResult res = do_full_fetch();
+            uint32_t done = millis();
+            last_util   = res.utilization ? done : retry_baseline_ms(kUtilIntervalMs, 5000, done);
+            last_sys    = res.system      ? done : retry_baseline_ms(kSysIntervalMs, 5000, done);
+            last_stor   = res.storage     ? done : retry_baseline_ms(kStorIntervalMs, 30000, done);
+            last_docker = res.docker      ? done : retry_baseline_ms(kDockerIntervalMs, 30000, done);
             continue;
         }
 
