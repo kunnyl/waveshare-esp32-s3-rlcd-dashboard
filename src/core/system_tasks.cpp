@@ -1,7 +1,9 @@
 #include "system_tasks.h"
 #include "synology_task.h"
+#include "pve_task.h"
+#include "pve_client.h"
+#include "net_lock.h"
 #include "app_event_group.h"
-#include "synology_task.h"
 
 #include "../hal/wifi_mgr.h"
 #include "../hal/ntp_clock.h"
@@ -202,16 +204,21 @@ static void weather_task(void*) {
 
                 ctx->lock();
                 bool syno_visible = (app_event_group_wait_bits(kSynoPageVisibleBit, pdFALSE, pdTRUE, 0) & kSynoPageVisibleBit) != 0;
+                bool pve_visible = (app_event_group_wait_bits(kPvePageVisibleBit, pdFALSE, pdTRUE, 0) & kPvePageVisibleBit) != 0;
                 bool needSyno = !ctx->nas.valid;
-                Serial.printf("[Weather] syno_check: visible=%d needSyno=%d valid=%d\n",
-                    syno_visible, needSyno, ctx->nas.valid);
+                Serial.printf("[Weather] syno_check: visible=%d needSyno=%d valid=%d pve_visible=%d\n",
+                    syno_visible, needSyno, ctx->nas.valid, pve_visible);
                 ctx->unlock();
                 if (needSyno) {
                     Serial.println("[Weather] Doing Syno fetch (no cache yet)...");
                     SynologyTask::refresh_all();
                 }
-                if (syno_visible) {
-                    Serial.println("[Weather] Syno page visible, keep WiFi on");
+                if (!pve_visible && PveClient::configured(*cfg)) {
+                    Serial.println("[Weather] PVE background prefetch...");
+                    PveTask::refresh_all();
+                }
+                if (syno_visible || pve_visible) {
+                    Serial.println("[Weather] Monitor page visible, keep WiFi on");
                 } else {
                     Serial.println("[Weather] Powering off WiFi");
                     wifi->disconnect();
@@ -295,6 +302,7 @@ AppTaskStartupResult createAll(SystemDeps& deps) {
     s_api    = deps.api;
     s_rtc    = deps.rtc;
 
+    NetLock::init();
     if (!app_event_group_init()) {
         Serial.println("[Task] Event group init failed");
         return result;
@@ -334,6 +342,7 @@ AppTaskStartupResult createAll(SystemDeps& deps) {
     app_event_group_set_bits(kForceRefreshBit);
 
     SynologyTask::start(deps);
+    PveTask::start(deps);
     return result;
 }
 

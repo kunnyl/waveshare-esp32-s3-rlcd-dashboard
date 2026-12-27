@@ -57,6 +57,28 @@ void copy_field(char* dst, size_t dst_size, const std::string& value) {
     dst[dst_size - 1] = '\0';
 }
 
+std::string normalize_pve_host(std::string host) {
+    auto is_space = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
+    while (!host.empty() && is_space(host.front())) host.erase(host.begin());
+    while (!host.empty() && is_space(host.back())) host.pop_back();
+    if (host.rfind("https://", 0) == 0) host.erase(0, 8);
+    else if (host.rfind("http://", 0) == 0) host.erase(0, 7);
+    while (!host.empty() && host.back() == '/') host.pop_back();
+    return host;
+}
+
+bool parse_port_value(const std::string& text, int default_port, int* out) {
+    if (text.empty()) {
+        *out = default_port;
+        return true;
+    }
+    char* end = nullptr;
+    long value = strtol(text.c_str(), &end, 10);
+    if (!end || *end != '\0' || value <= 0 || value > 65535) return false;
+    *out = static_cast<int>(value);
+    return true;
+}
+
 } // namespace
 
 namespace portal_config {
@@ -80,6 +102,23 @@ ApplyResult apply(const std::string& body, DeviceConfig& cfg) {
     const std::string syno_pass = get_form_value(body, "syno_pass");
     const std::string syno_https_s = get_form_value(body, "syno_https");
     const std::string syno_dkport_s = get_form_value(body, "syno_dkport");
+
+    std::string pve_host = get_form_value(body, "pve_host");
+    const std::string pve_port_s = get_form_value(body, "pve_port");
+    const std::string pve_token_id = get_form_value(body, "pve_token_id");
+    const std::string pve_token_secret = get_form_value(body, "pve_token_secret");
+    const std::string pve_tls_verify_s = get_form_value(body, "pve_tls_verify");
+
+    pve_host = normalize_pve_host(pve_host);
+    int pve_port = 8006;
+    if (!parse_port_value(pve_port_s, 8006, &pve_port)) {
+        return { false, "PVE 配置无效", "PVE 端口必须是 1-65535 之间的数字。", "提示" };
+    }
+    if (pve_host.size() >= sizeof(cfg.pveHost) ||
+        pve_token_id.size() >= sizeof(cfg.pveTokenId) ||
+        (!pve_token_secret.empty() && pve_token_secret.size() >= sizeof(cfg.pveTokenSecret))) {
+        return { false, "PVE 配置过长", "PVE 地址、Token ID 或 Token Secret 超出长度限制。", "提示" };
+    }
 
     copy_field(cfg.wifiSSID, sizeof(cfg.wifiSSID), ssid);
     if (!pass.empty()) {
@@ -108,6 +147,14 @@ ApplyResult apply(const std::string& body, DeviceConfig& cfg) {
     } else {
         cfg.synoDockerPort = 0;
     }
+
+    copy_field(cfg.pveHost, sizeof(cfg.pveHost), pve_host);
+    cfg.pvePort = static_cast<uint16_t>(pve_port);
+    copy_field(cfg.pveTokenId, sizeof(cfg.pveTokenId), pve_token_id);
+    if (!pve_token_secret.empty()) {
+        copy_field(cfg.pveTokenSecret, sizeof(cfg.pveTokenSecret), pve_token_secret);
+    }
+    cfg.pveTlsVerify = (pve_tls_verify_s == "1");
 
     return { true, nullptr, nullptr, nullptr };
 }

@@ -110,6 +110,7 @@ button{-webkit-tap-highlight-color:transparent}
   font-weight:800;
 }
 .form-section.section-weather .section-index{background:#34a853}
+.form-section.section-pve .section-index{background:#af52de}
 .form-section.section-offline .section-index{background:#f28b00}
 .section-heading h2{flex:0 0 auto;margin:0;font-size:17px;line-height:1.2;font-weight:750}
 .section-heading p{min-width:0;margin:0;color:var(--muted);font-size:11px;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

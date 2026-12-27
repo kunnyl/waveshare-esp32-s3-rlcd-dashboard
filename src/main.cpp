@@ -23,6 +23,7 @@
 #include "pages/page_calendar.h"
 #include "pages/page_almanac.h"
 #include "pages/page_synology.h"
+#include "pages/page_pve.h"
 
 #include "utils/config_store.h"
 #include "utils/lunar.h"
@@ -61,6 +62,7 @@ static PageWeather pageWeather;
 static PageCalendar pageCalendar;
 static PageAlmanac pageAlmanac;
 static PageSynology pageSynology;
+static PagePVE pagePve;
 
 static bool tryLoadConfig() {
     if (configStore.load(deviceConfig)) {
@@ -236,6 +238,7 @@ void setup() {
     pageMgr.registerPage(&pageCalendar);
     pageMgr.registerPage(&pageAlmanac);
     pageMgr.registerPage(&pageSynology);
+    pageMgr.registerPage(&pagePve);
     pageMgr.begin();
     BootScreen::finish();
 

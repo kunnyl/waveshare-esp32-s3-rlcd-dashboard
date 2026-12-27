@@ -20,7 +20,7 @@ std::atomic<int> WifiPortal::s_save_status(0);
 
 namespace {
 
-constexpr size_t kPostBufSize = 2048;
+constexpr size_t kPostBufSize = 4096;
 
 void set_html_headers(httpd_req_t* req) {
     httpd_resp_set_type(req, "text/html; charset=utf-8");

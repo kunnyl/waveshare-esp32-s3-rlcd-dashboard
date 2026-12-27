@@ -1,4 +1,5 @@
 #include "data_provider.h"
+#include "net_lock.h"
 #include <ArduinoJson.h>
 #include <WiFi.h>
 #include <esp_http_client.h>
@@ -83,6 +84,7 @@ static esp_err_t _http_event_handler(esp_http_client_event_t *evt) {
 }
 
 static bool http_get_text(const char *url, char *out, size_t out_len, int timeout_ms = 10000) {
+    NetLock::Guard net_guard;
     const size_t kTmpCap = 8192;
     uint8_t *tmp = (uint8_t *)heap_caps_malloc(kTmpCap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!tmp) {
@@ -661,7 +663,7 @@ static bool fetch_tianapi_almanac(DataContext& ctx, DeviceConfig& cfg) {
     return true;
 }
 bool http_get_json(const char *url, ArduinoJson::DynamicJsonDocument& doc) {
-
+    NetLock::Guard net_guard;
     size_t buf_cap = 65536;
     uint8_t *tmp = (uint8_t *)heap_caps_malloc(buf_cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!tmp) { Serial.println("[Syno] buf alloc failed"); return false; }

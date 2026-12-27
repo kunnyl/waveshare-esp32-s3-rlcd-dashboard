@@ -100,11 +100,46 @@ struct DataContext {
         uint8_t completedToday;
     } pomodoro;
 
-    struct {
+    static constexpr int kMaxPveSlots = 4;
+    static constexpr int kPveNodeLen = 32;
+    static constexpr int kPveGuestNameLen = 40;
+    static constexpr int kPveStoppedNamesLen = 128;
+
+    struct PveGuest {
+        int     vmid;
+        char    name[kPveGuestNameLen];
+        char    type[8];
+        uint8_t cpuPct;
+        uint8_t memPct;
+    };
+
+    struct PveData {
+        char    node[kPveNodeLen];
+        uint8_t cpuPct;
+        uint8_t memPct;
+        uint8_t rootfsPct;
+        bool    rootfsValid;
+        uint32_t uptimeSec;
+        int     cores;
+        float   load1;
+        PveGuest guests[kMaxPveSlots];
+        int     guestCount;
+        int     runningTotal;
+        int     stoppedCount;
+        char    stoppedNames[kPveStoppedNamesLen];
+    };
+
+    struct Pve {
         bool    valid;
-        char    status[16];
-        uint8_t warningCount;
-    } pve;
+        bool    dirty;
+        bool    lastOk;
+        bool    tokenInvalid;
+        uint32_t lastSuccessMs;
+        uint32_t consecutiveFailures;
+        PveData data;
+    };
+
+    Pve pve;
 
     static constexpr int kMaxNasDisks = 4;
     static constexpr int kMaxNasVols  = 4;

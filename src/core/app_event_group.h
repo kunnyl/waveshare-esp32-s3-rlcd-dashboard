@@ -9,6 +9,7 @@ inline constexpr EventBits_t kWifiLostBit          = 1U << 1;
 inline constexpr EventBits_t kForceRefreshBit      = 1U << 2;
 inline constexpr EventBits_t kNtpDailyBit           = 1U << 3;
 inline constexpr EventBits_t kSynoPageVisibleBit  = 1U << 4;
+inline constexpr EventBits_t kPvePageVisibleBit   = 1U << 5;
 
 bool app_event_group_init();
 bool app_event_group_ready();
