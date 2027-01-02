@@ -1,6 +1,7 @@
 #include "page_weather.h"
 #include "../hal/ui_celsius_marker.h"
 #include "../hal/top_bar.h"
+#include "../core/mem_baseline.h"
 #include <include/lvgl/lvgl.h>
 #include <include/lvgl/widgets/lv_label.h>
 #include <include/lvgl/core/lv_obj.h>
@@ -259,11 +260,14 @@ static lv_obj_t* s_lbl_sun_countdown = nullptr;
 static lv_obj_t* s_lbl_alert = nullptr;
 static lv_obj_t* s_lbl_advice = nullptr;
 
-void PageWeather::setup() {
-    if (s_screen) lv_obj_del(s_screen);
-    s_screen = lv_screen_active();
+bool PageWeather::setup(lv_obj_t* screen) {
+    if (!screen) return false;
+    if (s_screen) return s_screen == screen;
+    s_screen = screen;
 
-    TopBar::create(s_screen, TopBar::kWeather);
+    if (!TopBar::create(s_screen, TopBar::kWeather)) {
+        return false;
+    }
 
     auto make_label = [&](lv_obj_t* parent, const lv_font_t* font,
                           int x, int y, int w, const char* text,
@@ -347,35 +351,56 @@ void PageWeather::setup() {
     // === Advice (Y=272) ===
     s_lbl_advice = make_label(s_screen, &zh_font_16, COL1_X, ADVICE_Y, 360, "");
     lv_label_set_long_mode(s_lbl_advice, LV_LABEL_LONG_WRAP);
+    return true;
+}
+
+void PageWeather::teardown(lv_obj_t* screen) {
+    if (!screen || screen != s_screen) return;
+    TopBar::destroy(screen);
+    s_screen = nullptr;
+    s_lbl_city = nullptr;
+    s_lbl_temp = nullptr;
+    s_lbl_unit = nullptr;
+    s_lbl_curr_icon = nullptr;
+    s_lbl_curr_text = nullptr;
+    s_lbl_today_range = nullptr;
+    for (int i = 0; i < 6; i++) s_cards[i] = CardUi();
+    s_lbl_air = nullptr;
+    s_lbl_humidity = nullptr;
+    s_lbl_wind = nullptr;
+    s_lbl_sunrise = nullptr;
+    s_lbl_sunset = nullptr;
+    s_lbl_sun_countdown = nullptr;
+    s_lbl_alert = nullptr;
+    s_lbl_advice = nullptr;
+    last_version_ = UINT32_MAX;
+    sr_today_[0] = '\0';
+    ss_today_[0] = '\0';
+    sr_tomorrow_[0] = '\0';
 }
 
 void PageWeather::render(const DataContext& ctx) {
-    if (!s_screen) {
-        setup();
-        if (!s_screen) return;
-    }
+    if (!s_screen) return;
 
     TopBar::update(ctx);
 
     if (!ctx.weatherValid) return;
 
-    static uint32_t s_lastVersion = 0;
-    bool dataChanged = (ctx.weatherVersion != s_lastVersion);
-    if (dataChanged) s_lastVersion = ctx.weatherVersion;
+    bool dataChanged = (ctx.weatherVersion != last_version_);
+    if (dataChanged) last_version_ = ctx.weatherVersion;
 
     // === Sun countdown — updates every second, independent of weather version ===
-    static char sr_today[16] = {}, ss_today[16] = {}, sr_tomorrow[16] = {};
     if (dataChanged) {
-        strncpy(sr_today, ctx.sunrise, 15); sr_today[15] = 0;
-        strncpy(ss_today, ctx.sunset, 15); ss_today[15] = 0;
+        strncpy(sr_today_, ctx.sunrise, 15); sr_today_[15] = 0;
+        strncpy(ss_today_, ctx.sunset, 15); ss_today_[15] = 0;
         if (ctx.forecast[1].valid && ctx.forecast[1].sunrise[0]) {
-            strncpy(sr_tomorrow, ctx.forecast[1].sunrise, 15); sr_tomorrow[15] = 0;
+            strncpy(sr_tomorrow_, ctx.forecast[1].sunrise, 15); sr_tomorrow_[15] = 0;
         } else {
-            strncpy(sr_tomorrow, sr_today, 15); sr_tomorrow[15] = 0;
+            strncpy(sr_tomorrow_, sr_today_, 15); sr_tomorrow_[15] = 0;
         }
     }
     char countdown[32];
-    format_sun_countdown(ctx.local, sr_today, ss_today, sr_tomorrow, countdown, sizeof(countdown));
+    format_sun_countdown(ctx.local, sr_today_, ss_today_, sr_tomorrow_, countdown, sizeof(countdown));
     lv_label_set_text(s_lbl_sun_countdown, countdown);
 
     if (!dataChanged) return;

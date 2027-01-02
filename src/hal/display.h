@@ -11,8 +11,9 @@ public:
     static constexpr int HEIGHT = 300;
 
     Display();
-    void begin();
+    bool begin();
     void loop();
+    bool isReady() const { return ready_; }
 
     lv_display_t* getLVGLDisplay() { return disp; }
     DisplayPort*  getRLCD()       { return rlcd; }
@@ -20,6 +21,7 @@ public:
 private:
     DisplayPort*  rlcd;
     lv_display_t* disp;
+    bool          ready_;
 
     static void lvglFlushCallback(lv_display_t* d, const lv_area_t* area, uint8_t* color_p);
 };

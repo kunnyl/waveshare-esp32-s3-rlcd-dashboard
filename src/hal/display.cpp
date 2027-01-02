@@ -1,12 +1,16 @@
 #include "display.h"
+#include "lvgl_memory_pool.h"
 #include <freertos/FreeRTOS.h>
 #include <esp_timer.h>
 #include <esp_log.h>
+#include <esp_heap_caps.h>
 
 static const char* TAG = "Display";
 
 static DisplayPort* s_rlcd = NULL;
 
+static constexpr int kDrawBufferRows = 40;
+static constexpr size_t kDrawBufferAlign = 16;
 static constexpr int kMaxFlushRanges = 8;
 static constexpr int kFlushRangeMergeGap = 4;
 static constexpr int kDisplayPartialMaxWidth = 200;
@@ -53,23 +57,83 @@ static void lvgl_tick_cb(void*) {
     lv_tick_inc(5);
 }
 
-Display::Display() : rlcd(nullptr), disp(nullptr) {}
+static uint8_t* alloc_psram_draw_buffer(size_t bytes, const char* name) {
+    void* mem = heap_caps_aligned_alloc(kDrawBufferAlign, bytes,
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!mem) {
+        Serial.printf("[Display] %s alloc failed bytes=%lu align=%lu psram_free=%lu psram_largest=%lu\n",
+                      name, (unsigned long)bytes, (unsigned long)kDrawBufferAlign,
+                      (unsigned long)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                      (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+        return nullptr;
+    }
+    if (lv_draw_buf_align(mem, LV_COLOR_FORMAT_RGB565) != mem) {
+        Serial.printf("[Display] %s misaligned addr=%p\n", name, mem);
+        heap_caps_free(mem);
+        return nullptr;
+    }
+    return static_cast<uint8_t*>(mem);
+}
 
-void Display::begin() {
+Display::Display() : rlcd(nullptr), disp(nullptr), ready_(false) {}
+
+bool Display::begin() {
+    if (ready_) return true;
+    ready_ = false;
+
     rlcd = new DisplayPort(12, 11, 5, 40, 41, WIDTH, HEIGHT);
+    if (!rlcd) {
+        Serial.println("[Display] DisplayPort alloc failed");
+        return false;
+    }
     rlcd->RLCD_Init();
     s_rlcd = rlcd;
 
+    if (!lvgl_memory_pool_reserve(LV_MEM_SIZE)) {
+        Serial.println("[Display] LVGL PSRAM pool reserve failed, skip lv_init");
+        return false;
+    }
     lv_init();
 
     disp = lv_display_create(WIDTH, HEIGHT);
+    if (!disp) {
+        Serial.println("[Display] lv_display_create failed");
+        return false;
+    }
     lv_display_set_flush_cb(disp, &Display::lvglFlushCallback);
 
-    size_t buf_size = WIDTH * HEIGHT * sizeof(uint16_t);
-    uint8_t* buf1 = (uint8_t*)heap_caps_malloc(buf_size, MALLOC_CAP_SPIRAM);
-    uint8_t* buf2 = (uint8_t*)heap_caps_malloc(buf_size, MALLOC_CAP_SPIRAM);
-    assert(buf1 && buf2);
-    lv_display_set_buffers(disp, buf1, buf2, buf_size, LV_DISPLAY_RENDER_MODE_FULL);
+    const uint32_t stride = lv_draw_buf_width_to_stride(WIDTH, LV_COLOR_FORMAT_RGB565);
+    const size_t partial_buf_size = (size_t)stride * kDrawBufferRows;
+    uint8_t* buf1 = alloc_psram_draw_buffer(partial_buf_size, "draw_40_1");
+    uint8_t* buf2 = buf1 ? alloc_psram_draw_buffer(partial_buf_size, "draw_40_2") : nullptr;
+
+    if (buf1 && buf2) {
+        lv_display_set_buffers(disp, buf1, buf2, partial_buf_size,
+                               LV_DISPLAY_RENDER_MODE_PARTIAL);
+        Serial.printf("[Display] draw buffers: partial %dx%d rows x2, %lu bytes each\n",
+                      WIDTH, kDrawBufferRows, (unsigned long)partial_buf_size);
+    } else {
+        if (buf1) heap_caps_free(buf1);
+        if (buf2) heap_caps_free(buf2);
+        buf1 = nullptr;
+        buf2 = nullptr;
+
+        const size_t full_buf_size = (size_t)stride * HEIGHT;
+        buf1 = alloc_psram_draw_buffer(full_buf_size, "draw_full_1");
+        buf2 = buf1 ? alloc_psram_draw_buffer(full_buf_size, "draw_full_2") : nullptr;
+        if (!buf1 || !buf2) {
+            Serial.println("[Display] full-screen draw buffer fallback failed");
+            if (buf1) heap_caps_free(buf1);
+            if (buf2) heap_caps_free(buf2);
+            lv_display_delete(disp);
+            disp = nullptr;
+            return false;
+        }
+        lv_display_set_buffers(disp, buf1, buf2, full_buf_size,
+                               LV_DISPLAY_RENDER_MODE_FULL);
+        Serial.printf("[Display] draw buffers: fallback full %dx%d x2, %lu bytes each\n",
+                      WIDTH, HEIGHT, (unsigned long)full_buf_size);
+    }
 
     esp_timer_create_args_t tick_args = {};
     tick_args.callback = lvgl_tick_cb;
@@ -77,9 +141,12 @@ void Display::begin() {
     esp_timer_handle_t tick_timer = NULL;
     esp_timer_create(&tick_args, &tick_timer);
     esp_timer_start_periodic(tick_timer, 5000);
+    ready_ = true;
+    return true;
 }
 
 void Display::loop() {
+    if (!ready_ || !disp) return;
     lv_timer_handler();
 }
 

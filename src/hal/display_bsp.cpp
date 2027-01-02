@@ -237,6 +237,10 @@ void DisplayPort::RLCD_SendData(uint8_t Data) {
 
 void DisplayPort::RLCD_Sendbuffera(uint8_t *Data, int len) {
   ESP_ERROR_CHECK(esp_lcd_panel_io_tx_color(io_handle, -1, Data, len));
+  // esp_lcd_panel_io_tx_color() only queues DMA. A no-op parameter
+  // transaction waits until all queued color transfers finish, so the
+  // caller (and LVGL draw buffers) cannot race with DispBuffer DMA.
+  ESP_ERROR_CHECK(esp_lcd_panel_io_tx_param(io_handle, -1, NULL, 0));
 }
 
 void DisplayPort::Set_ResetIOLevel(uint8_t level) {

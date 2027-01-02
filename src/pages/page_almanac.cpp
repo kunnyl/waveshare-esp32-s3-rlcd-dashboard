@@ -1,5 +1,6 @@
 ﻿#include "page_almanac.h"
 #include "../hal/top_bar.h"
+#include "../core/mem_baseline.h"
 #include "../utils/cal_layout.h"
 #include "../assets/lv_font_custom.h"
 #include <lvgl.h>
@@ -11,7 +12,8 @@ static const char* kTag = "Almanac";
 static const char* kWeekdaysZh[] = {"星期日","星期一","星期二","星期三","星期四","星期五","星期六"};
 
 PageAlmanac::PageAlmanac()
-    : root_(nullptr)
+    : screen_(nullptr)
+    , root_(nullptr)
     , lbl_year_month_(nullptr), lbl_big_day_(nullptr)
     , lbl_lunar_month_(nullptr)
     , lbl_weekday_(nullptr), lbl_festival_badge_(nullptr), lbl_gz_year_(nullptr)
@@ -106,19 +108,51 @@ static void wrap_taishen(const char* src, char* out, size_t maxlen) {
     }
 }
 
-void PageAlmanac::setup() {
-    if (built_) return;
+bool PageAlmanac::setup(lv_obj_t* screen) {
+    if (!screen) return false;
+    if (built_) return screen_ == screen;
+    screen_ = screen;
+    if (!TopBar::create(screen, TopBar::kWeather)) return false;
+    build_static_ui(screen);
+    if (!root_) return false;
     built_ = true;
-    lv_obj_t* scr = lv_screen_active();
-    if (!scr) return;
-    TopBar::create(scr, TopBar::kWeather);
-    build_static_ui();
+    return true;
 }
 
-void PageAlmanac::build_static_ui() {
-    lv_obj_t* scr = lv_screen_active();
+void PageAlmanac::teardown(lv_obj_t* screen) {
+    if (!screen || screen != screen_) return;
+    TopBar::destroy(screen);
+    screen_ = nullptr;
+    root_ = nullptr;
+    lbl_year_month_ = nullptr;
+    lbl_big_day_ = nullptr;
+    lbl_lunar_month_ = nullptr;
+    lbl_weekday_ = nullptr;
+    lbl_festival_badge_ = nullptr;
+    lbl_gz_year_ = nullptr;
+    lbl_r_title_ = nullptr;
+    lbl_r_ganzhi_ = nullptr;
+    badge_yi_ = nullptr;
+    lbl_yi_val_ = nullptr;
+    badge_ji_ = nullptr;
+    lbl_ji_val_ = nullptr;
+    divider_ = nullptr;
+    lbl_shenwei_a_ = nullptr;
+    lbl_shenwei_b_ = nullptr;
+    lbl_chongsha_ = nullptr;
+    lbl_xingsu_ = nullptr;
+    lbl_taishen_box_ = nullptr;
+    lbl_taishen_ = nullptr;
+    empty_hint_ = nullptr;
+    last_ver_ = 0;
+    last_day_ = -1;
+    last_month_key_ = -1;
+    built_ = false;
+}
 
+void PageAlmanac::build_static_ui(lv_obj_t* scr) {
     root_ = lv_obj_create(scr);
+    if (!root_) return;
     lv_obj_set_size(root_, 400, 251);
     lv_obj_set_pos(root_, 0, 36);
     lv_obj_set_style_pad_all(root_, 0, 0);
@@ -268,9 +302,8 @@ void PageAlmanac::build_static_ui() {
 }
 
 void PageAlmanac::render(const DataContext& ctx) {
-    if (!built_) setup();
+    if (!built_ || !root_) return;
     TopBar::update(ctx);
-    if (!root_) return;
 
     int mk = cal_month_key(ctx.local);
     bool date_changed = (mk != last_month_key_ || ctx.local.tm_mday != last_day_);

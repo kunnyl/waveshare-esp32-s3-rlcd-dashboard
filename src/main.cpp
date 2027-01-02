@@ -17,6 +17,7 @@
 #include "core/page_manager.h"
 #include "core/app_event_group.h"
 #include "core/system_tasks.h"
+#include "core/mem_baseline.h"
 
 #include "pages/page_clock.h"
 #include "pages/page_weather.h"
@@ -156,8 +157,13 @@ void setup() {
     app_event_group_init();
     configStore.begin();
 
-    display.begin();
+    if (!display.begin()) {
+        Serial.println("[Init] Display initialization failed, entering safe idle state");
+        return;
+    }
+    memBaselineLog("lvgl_init_done");
     BootScreen::show();
+    memBaselineLog("boot_screen_shown");
     Serial.println("[Init] Display+LVGL OK");
 
     BootScreen::updateDetail("初始化电源...");
@@ -222,6 +228,7 @@ void setup() {
     }
 
     fillDataContextSync();
+    memBaselineLog("data_sync_done");
 
     BootScreen::updateStatus("创建系统任务...");
     BootScreen::updateDetail("RTOS Task");
@@ -231,22 +238,31 @@ void setup() {
 
     BootScreen::updateStatus("加载界面...");
     BootScreen::updateDetail("即将完成");
+    memBaselineLog("pages_register_before");
     pageMgr.registerPage(&pageClock);
     pageMgr.registerPage(&pageWeather);
     pageMgr.registerPage(&pageCalendar);
     pageMgr.registerPage(&pageAlmanac);
     pageMgr.registerPage(&pageSynology);
+    memBaselineLog("pages_register_after");
     pageMgr.begin();
     BootScreen::finish();
+    memBaselineLog("boot_screen_finished");
 
     dataCtx.lock();
     pageMgr.update(dataCtx);
     dataCtx.unlock();
+    memBaselineLog("boot_first_update_done");
 
     Serial.println("[Init] Boot complete\n");
 }
 
 void loop() {
+    if (!display.isReady()) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        return;
+    }
+
     Buttons& buttons = Buttons::instance();
     Buttons::Event ev;
     while ((ev = buttons.popEvent()) != Buttons::Event::None) {
@@ -275,6 +291,7 @@ void loop() {
     dataCtx.unlock();
 
     display.loop();
+    memBaselinePoll(60000);
 
     vTaskDelay(pdMS_TO_TICKS(50));
 }

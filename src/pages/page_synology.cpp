@@ -5,6 +5,8 @@
 #include "../hal/dseg_render.h"
 #include "../assets/synology_icons.h"
 #include "../hal/ui_celsius_marker.h"
+#include "../core/mem_baseline.h"
+#include "../core/canvas_buffer.h"
 
 extern lv_font_t zh_font_16;
 
@@ -14,7 +16,7 @@ static lv_obj_t* s_screen = nullptr;
 
 static lv_obj_t* s_header_card = nullptr;
 static lv_obj_t* s_header_icon_canvas = nullptr;
-static uint8_t* s_header_icon_buf = nullptr;
+static CanvasBuffer s_header_icon_buf;
 static lv_obj_t* s_lbl_title = nullptr;
 static lv_obj_t* s_lbl_model = nullptr;
 static lv_obj_t* s_lbl_uptime = nullptr;
@@ -23,36 +25,36 @@ static lv_obj_t* s_lbl_status = nullptr;
 
 static lv_obj_t* s_cpu_card = nullptr;
 static lv_obj_t* s_cpu_icon_canvas = nullptr;
-static uint8_t* s_cpu_icon_buf = nullptr;
+static CanvasBuffer s_cpu_icon_buf;
 static lv_obj_t* s_lbl_cpu_label = nullptr;
 static lv_obj_t* s_lbl_cpu_val = nullptr;
 
 static lv_obj_t* s_mem_card = nullptr;
 static lv_obj_t* s_mem_icon_canvas = nullptr;
-static uint8_t* s_mem_icon_buf = nullptr;
+static CanvasBuffer s_mem_icon_buf;
 static lv_obj_t* s_lbl_mem_label = nullptr;
 static lv_obj_t* s_lbl_mem_val = nullptr;
 
 static lv_obj_t* s_temp_card = nullptr;
 static lv_obj_t* s_temp_icon_canvas = nullptr;
-static uint8_t* s_temp_icon_buf = nullptr;
+static CanvasBuffer s_temp_icon_buf;
 static lv_obj_t* s_lbl_temp_label = nullptr;
 static lv_obj_t* s_lbl_temp_val = nullptr;
 
 static lv_obj_t* s_net_card = nullptr;
 static lv_obj_t* s_net_icon_canvas = nullptr;
-static uint8_t* s_net_icon_buf = nullptr;
+static CanvasBuffer s_net_icon_buf;
 static lv_obj_t* s_net_down_canvas = nullptr;
-static uint8_t* s_net_down_buf = nullptr;
+static CanvasBuffer s_net_down_buf;
 static lv_obj_t* s_net_up_canvas = nullptr;
-static uint8_t* s_net_up_buf = nullptr;
+static CanvasBuffer s_net_up_buf;
 static lv_obj_t* s_lbl_net_label = nullptr;
 static lv_obj_t* s_lbl_net_down = nullptr;
 static lv_obj_t* s_lbl_net_up = nullptr;
 
 static lv_obj_t* s_storage_card = nullptr;
 static lv_obj_t* s_storage_icon_canvas = nullptr;
-static uint8_t* s_storage_icon_buf = nullptr;
+static CanvasBuffer s_storage_icon_buf;
 static lv_obj_t* s_lbl_storage_title = nullptr;
 static lv_obj_t* s_lbl_storage_health = nullptr;
 static lv_obj_t* s_vol_label[3] = {nullptr, nullptr, nullptr};
@@ -64,7 +66,7 @@ static lv_obj_t* s_vol_temp[3] = {nullptr, nullptr, nullptr};
 
 static lv_obj_t* s_docker_card = nullptr;
 static lv_obj_t* s_docker_icon_canvas = nullptr;
-static uint8_t* s_docker_icon_buf = nullptr;
+static CanvasBuffer s_docker_icon_buf;
 static lv_obj_t* s_lbl_docker_title = nullptr;
 static lv_obj_t* s_lbl_run = nullptr;
 static lv_obj_t* s_lbl_stop = nullptr;
@@ -84,13 +86,21 @@ static void make_card(lv_obj_t* parent, int x, int y, int w, int h, lv_obj_t** o
     *out = card;
 }
 
-static void make_canvas(lv_obj_t* parent, lv_obj_t** out, uint8_t** buf, int w, int h, int x, int y) {
-    *buf = new uint8_t[w * h * 2];
+static bool make_canvas(lv_obj_t* parent, lv_obj_t** out, CanvasBuffer* buf, int w, int h, int x, int y) {
+    *out = nullptr;
+    if (!canvasBufferAlloc(buf, w, h, LV_COLOR_FORMAT_RGB565, "synology_icon")) {
+        return false;
+    }
     *out = lv_canvas_create(parent);
-    lv_canvas_set_buffer(*out, *buf, w, h, LV_COLOR_FORMAT_RGB565);
+    if (!*out) {
+        canvasBufferFree(buf);
+        return false;
+    }
+    lv_canvas_set_buffer(*out, buf->data, w, h, LV_COLOR_FORMAT_RGB565);
     lv_obj_set_pos(*out, x, y);
     lv_obj_set_style_border_width(*out, 0, 0);
     lv_obj_set_style_pad_all(*out, 0, 0);
+    return true;
 }
 
 static void make_label(lv_obj_t* parent, lv_obj_t** out, const char* text, const lv_font_t* font, int x, int y, lv_text_align_t align = LV_TEXT_ALIGN_LEFT) {
@@ -104,17 +114,19 @@ static void make_label(lv_obj_t* parent, lv_obj_t** out, const char* text, const
     lv_obj_set_pos(*out, x, y);
 }
 
-void PageSynology::setup() {
-    if (_setupDone) return;
-    _setupDone = true;
+bool PageSynology::setup(lv_obj_t* screen) {
+    if (!screen) return false;
+    if (_setupDone) return s_screen == screen;
+    s_screen = screen;
 
-    s_screen = lv_screen_active();
     lv_obj_set_style_bg_color(s_screen, lv_color_white(), 0);
     lv_obj_set_style_text_color(s_screen, lv_color_black(), 0);
     lv_obj_set_style_pad_all(s_screen, 0, 0);
     lv_obj_set_style_border_width(s_screen, 0, 0);
 
-    TopBar::create(s_screen, TopBar::kWeather);
+    if (!TopBar::create(s_screen, TopBar::kWeather)) {
+        return false;
+    }
 
     // === HEADER CARD (8, 30, 384, 50) ===
     make_card(s_screen, 8, 30, 384, 50, &s_header_card);
@@ -276,10 +288,73 @@ void PageSynology::setup() {
     lv_obj_set_style_text_font(err_lbl_inner, &zh_font_16, 0);
     lv_obj_set_style_text_color(err_lbl_inner, lv_color_black(), 0);
     lv_obj_align(err_lbl_inner, LV_ALIGN_CENTER, 0, 0);
+
+    if (!s_header_icon_buf.valid() || !s_cpu_icon_buf.valid() ||
+        !s_mem_icon_buf.valid() || !s_temp_icon_buf.valid() ||
+        !s_net_icon_buf.valid() || !s_net_down_buf.valid() ||
+        !s_net_up_buf.valid() || !s_storage_icon_buf.valid() ||
+        !s_docker_icon_buf.valid()) {
+        Serial.println("[Synology] icon canvas allocation failed, rollback");
+        return false;
+    }
+
+    _setupDone = true;
+    return true;
+}
+
+void PageSynology::teardown(lv_obj_t* screen) {
+    if (!screen || screen != s_screen) return;
+    canvasBufferRelease(&s_header_icon_canvas, &s_header_icon_buf);
+    canvasBufferRelease(&s_cpu_icon_canvas, &s_cpu_icon_buf);
+    canvasBufferRelease(&s_mem_icon_canvas, &s_mem_icon_buf);
+    canvasBufferRelease(&s_temp_icon_canvas, &s_temp_icon_buf);
+    canvasBufferRelease(&s_net_icon_canvas, &s_net_icon_buf);
+    canvasBufferRelease(&s_net_down_canvas, &s_net_down_buf);
+    canvasBufferRelease(&s_net_up_canvas, &s_net_up_buf);
+    canvasBufferRelease(&s_storage_icon_canvas, &s_storage_icon_buf);
+    canvasBufferRelease(&s_docker_icon_canvas, &s_docker_icon_buf);
+    TopBar::destroy(screen);
+    s_screen = nullptr;
+    _setupDone = false;
+    s_header_card = nullptr;
+    s_lbl_title = nullptr;
+    s_lbl_model = nullptr;
+    s_lbl_uptime = nullptr;
+    s_status_badge = nullptr;
+    s_lbl_status = nullptr;
+    s_cpu_card = nullptr;
+    s_lbl_cpu_label = nullptr;
+    s_lbl_cpu_val = nullptr;
+    s_mem_card = nullptr;
+    s_lbl_mem_label = nullptr;
+    s_lbl_mem_val = nullptr;
+    s_temp_card = nullptr;
+    s_lbl_temp_label = nullptr;
+    s_lbl_temp_val = nullptr;
+    s_net_card = nullptr;
+    s_lbl_net_label = nullptr;
+    s_lbl_net_down = nullptr;
+    s_lbl_net_up = nullptr;
+    s_storage_card = nullptr;
+    s_lbl_storage_title = nullptr;
+    s_lbl_storage_health = nullptr;
+    for (int i = 0; i < 3; i++) {
+        s_vol_label[i] = nullptr;
+        s_vol_track[i] = nullptr;
+        s_vol_fill[i] = nullptr;
+        s_vol_pct[i] = nullptr;
+        s_vol_cap[i] = nullptr;
+        s_vol_temp[i] = nullptr;
+    }
+    s_docker_card = nullptr;
+    s_lbl_docker_title = nullptr;
+    s_lbl_run = nullptr;
+    s_lbl_stop = nullptr;
+    s_lbl_err = nullptr;
 }
 
 void PageSynology::render(const DataContext& ctx) {
-    if (!s_screen) setup();
+    if (!s_screen) return;
     TopBar::update(ctx);
 
     if (s_header_icon_canvas) {

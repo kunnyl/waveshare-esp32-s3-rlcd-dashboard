@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../core/data_context.h"
+#include "../core/canvas_buffer.h"
 #include <lvgl.h>
 
 namespace TopBar {
@@ -28,14 +29,15 @@ struct Widgets {
     lv_obj_t* lbl_weekday = nullptr;
     lv_obj_t* lbl_lunar = nullptr;
     lv_obj_t* wifi_icon_canvas = nullptr;
-    uint8_t* wifi_icon_buf = nullptr;
+    CanvasBuffer wifi_icon_buf;
     lv_obj_t* battery_frame = nullptr;
     lv_obj_t* battery_tip = nullptr;
     lv_obj_t* battery_segments[5] = {};
     lv_obj_t* line_top = nullptr;
 };
 
-void create(lv_obj_t* screen, uint8_t mask = kDefault);
+bool create(lv_obj_t* screen, uint8_t mask = kDefault);
+void destroy(lv_obj_t* screen);
 void update(const DataContext& ctx);
 
 } // namespace TopBar

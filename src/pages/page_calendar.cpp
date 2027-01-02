@@ -1,5 +1,6 @@
 #include "page_calendar.h"
 #include "../hal/top_bar.h"
+#include "../core/mem_baseline.h"
 #include "../utils/cal_layout.h"
 #include "../utils/cal_lunar.h"
 #include "../assets/lv_font_custom.h"
@@ -157,28 +158,45 @@ static void draw_cells(lv_obj_t* canvas, const struct tm& local) {
     }
 }
 
-PageCalendar::PageCalendar() : canvas_(nullptr), canvas_buf_(nullptr), last_month_key_(-1), last_day_(-1) {}
+PageCalendar::PageCalendar()
+    : screen_(nullptr), canvas_(nullptr), canvas_buf_(), last_month_key_(-1), last_day_(-1) {}
 
-void PageCalendar::setup() {
-    lv_obj_t* scr = lv_screen_active();
-    if (!scr) return;
+bool PageCalendar::setup(lv_obj_t* screen) {
+    if (!screen) return false;
+    if (screen_) return screen_ == screen;
+    screen_ = screen;
 
-    TopBar::create(scr, TopBar::kWeather);
+    if (!canvasBufferAlloc(&canvas_buf_, kCanvasW, kCanvasH,
+                           LV_COLOR_FORMAT_RGB565, "calendar_main")) {
+        Serial.println("[Cal] canvas buffer alloc failed");
+        return false;
+    }
 
-    canvas_buf_ = (lv_color_t*)heap_caps_malloc(kCanvasW * kCanvasH * sizeof(lv_color_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!canvas_buf_) { Serial.println("[Cal] PSRAM alloc failed"); return; }
+    if (!TopBar::create(screen, TopBar::kWeather)) {
+        return false;
+    }
 
-    canvas_ = lv_canvas_create(scr);
-    lv_canvas_set_buffer(canvas_, canvas_buf_, kCanvasW, kCanvasH, LV_COLOR_FORMAT_RGB565);
+    canvas_ = lv_canvas_create(screen);
+    if (!canvas_) {
+        return false;
+    }
+    lv_canvas_set_buffer(canvas_, canvas_buf_.data, kCanvasW, kCanvasH, LV_COLOR_FORMAT_RGB565);
     lv_obj_set_pos(canvas_, kCanvasX, kCanvasY);
     lv_canvas_fill_bg(canvas_, lv_color_white(), LV_OPA_COVER);
+    return true;
+}
+
+void PageCalendar::teardown(lv_obj_t* screen) {
+    if (!screen || screen != screen_) return;
+    canvasBufferRelease(&canvas_, &canvas_buf_);
+    TopBar::destroy(screen);
+    screen_ = nullptr;
+    last_month_key_ = -1;
+    last_day_ = -1;
 }
 
 void PageCalendar::render(const DataContext& ctx) {
-    if (!canvas_) {
-        setup();
-        if (!canvas_) return;
-    }
+    if (!screen_ || !canvas_) return;
 
     TopBar::update(ctx);
 

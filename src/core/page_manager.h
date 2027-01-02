@@ -17,6 +17,8 @@ public:
     int pageCount();
 
 private:
+    bool ensureScreen(int idx);
+
     std::vector<IPage*> pages;
     std::vector<lv_obj_t*> screens;
     int activeIdx;

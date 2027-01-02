@@ -38,8 +38,22 @@ static void layout_left_row(Widgets* w) {
     }
 }
 
-void create(lv_obj_t* screen, uint8_t mask) {
+bool create(lv_obj_t* screen, uint8_t mask) {
+    if (!screen) return false;
+    Widgets* existing = getWidgets(screen);
+    if (existing) {
+        if (existing->mask != mask) {
+            Serial.printf("[TopBar] existing widgets mask=0x%02X request=0x%02X\n",
+                          (unsigned)existing->mask, (unsigned)mask);
+            return false;
+        }
+        return true;
+    }
     Widgets* w = new Widgets();
+    if (!w) {
+        Serial.println("[TopBar] widgets alloc failed");
+        return false;
+    }
     w->mask = mask;
     lv_obj_set_user_data(screen, w);
 
@@ -110,11 +124,19 @@ void create(lv_obj_t* screen, uint8_t mask) {
     }
 
     if (mask & kElemWifi) {
-        if (!w->wifi_icon_buf) {
-            w->wifi_icon_buf = new uint8_t[WIFI_STATUS_ICON_WIDTH * WIFI_STATUS_ICON_HEIGHT * 2];
+        if (!w->wifi_icon_buf.valid() &&
+            !canvasBufferAlloc(&w->wifi_icon_buf,
+                               WIFI_STATUS_ICON_WIDTH, WIFI_STATUS_ICON_HEIGHT,
+                               LV_COLOR_FORMAT_RGB565, "topbar_wifi")) {
+            destroy(screen);
+            return false;
         }
         w->wifi_icon_canvas = lv_canvas_create(screen);
-        lv_canvas_set_buffer(w->wifi_icon_canvas, w->wifi_icon_buf,
+        if (!w->wifi_icon_canvas) {
+            destroy(screen);
+            return false;
+        }
+        lv_canvas_set_buffer(w->wifi_icon_canvas, w->wifi_icon_buf.data,
                              WIFI_STATUS_ICON_WIDTH, WIFI_STATUS_ICON_HEIGHT, LV_COLOR_FORMAT_RGB565);
         const int wifiX = rightX - WIFI_STATUS_ICON_WIDTH - 6;
         const int wifiY = kTopY - (WIFI_STATUS_ICON_HEIGHT - batH) / 2;
@@ -127,6 +149,16 @@ void create(lv_obj_t* screen, uint8_t mask) {
     lv_obj_set_style_bg_color(w->line_top, lv_color_black(), 0);
     lv_obj_set_style_pad_all(w->line_top, 0, 0);
     lv_obj_set_style_border_width(w->line_top, 0, 0);
+    return true;
+}
+
+void destroy(lv_obj_t* screen) {
+    if (!screen) return;
+    Widgets* w = getWidgets(screen);
+    if (!w) return;
+    canvasBufferRelease(&w->wifi_icon_canvas, &w->wifi_icon_buf);
+    delete w;
+    lv_obj_set_user_data(screen, nullptr);
 }
 
 void update(const DataContext& ctx) {

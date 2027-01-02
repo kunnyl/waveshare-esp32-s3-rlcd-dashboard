@@ -3,6 +3,9 @@
 
 #define LV_COLOR_DEPTH     16
 #define LV_COLOR_16_SWAP   0
+#define LV_MEM_SIZE        (256 * 1024)
+#define LV_MEM_POOL_INCLUDE "lvgl_memory_pool.h"
+#define LV_MEM_POOL_ALLOC  lvgl_memory_pool
 #define LV_COLOR_SCREEN_TRANSP    0
 #define LV_COLOR_RGB888_EXTRA_SIMILAR 1
 

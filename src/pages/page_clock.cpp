@@ -5,11 +5,13 @@
 #include "../hal/ui_celsius_marker.h"
 #include "../hal/top_bar.h"
 #include "../assets/ui_icons.h"
+#include "../core/mem_baseline.h"
+#include "../core/canvas_buffer.h"
 
 extern lv_font_t zh_font_16;
 extern lv_font_t qweather_icons_36;
 
-PageClock::PageClock(Display& d) : display(d) {}
+PageClock::PageClock(Display& d) : display(d), last_weather_version_(UINT32_MAX) {}
 
 static lv_obj_t* s_screen = nullptr;
 static lv_obj_t* s_time_canvas = nullptr;
@@ -28,10 +30,10 @@ static lv_obj_t* s_lbl_h_title = nullptr;
 static lv_obj_t* s_humi_icon_canvas = nullptr;
 static lv_obj_t* s_lbl_humi = nullptr;
 
-static uint8_t* s_time_buf = nullptr;
-static uint8_t* s_sec_buf = nullptr;
-static uint8_t* s_temp_icon_buf = nullptr;
-static uint8_t* s_humi_icon_buf = nullptr;
+static CanvasBuffer s_time_buf;
+static CanvasBuffer s_sec_buf;
+static CanvasBuffer s_temp_icon_buf;
+static CanvasBuffer s_humi_icon_buf;
 
 static int s_time_cx = 0;
 static int s_time_cy = 0;
@@ -81,23 +83,39 @@ static void weather_icon_utf8(char out[5], uint32_t cp) {
     out[4] = 0;
 }
 
-void PageClock::setup() {
-    s_screen = lv_screen_active();
+bool PageClock::setup(lv_obj_t* screen) {
+    if (!screen) return false;
+    if (s_screen) return s_screen == screen;
+    s_screen = screen;
+
+    // Allocate all canvas buffers before building LVGL objects so a failure
+    // can be rolled back without leaving a half-built page.
+    const int timeCW = 300;
+    const int timeCH = 92;
+    const int secCW = 70;
+    const int secCH = 40;
+    if (!canvasBufferAlloc(&s_time_buf, timeCW, timeCH, LV_COLOR_FORMAT_RGB565, "clock_time") ||
+        !canvasBufferAlloc(&s_sec_buf, secCW, secCH, LV_COLOR_FORMAT_RGB565, "clock_sec") ||
+        !canvasBufferAlloc(&s_temp_icon_buf, TEMP_ICON_WIDTH, TEMP_ICON_HEIGHT,
+                           LV_COLOR_FORMAT_RGB565, "clock_temp_icon") ||
+        !canvasBufferAlloc(&s_humi_icon_buf, HUMI_ICON_WIDTH, HUMI_ICON_HEIGHT,
+                           LV_COLOR_FORMAT_RGB565, "clock_humi_icon")) {
+        return false;
+    }
+
     lv_obj_set_style_bg_color(s_screen, lv_color_white(), 0);
     lv_obj_set_style_text_color(s_screen, lv_color_black(), 0);
     lv_obj_set_style_pad_all(s_screen, 0, 0);
     lv_obj_set_style_border_width(s_screen, 0, 0);
 
-    TopBar::create(s_screen, TopBar::kDefault);
+    if (!TopBar::create(s_screen, TopBar::kDefault)) {
+        return false;
+    }
 
     const int topBarH = TopBar::kHeight;
 
     // === CLOCK AREA (keep original height, center digits) ===
     // DSEG84 advance_height=92, DSEG36 advance_height=40
-    const int timeCW = 300;
-    const int timeCH = 92;
-    const int secCW = 70;
-    const int secCH = 40;
     const int clockGap = 20;
     const int totalCW = timeCW + clockGap + secCW;
     s_time_cx = (Display::WIDTH - totalCW) / 2;
@@ -117,14 +135,14 @@ void PageClock::setup() {
         s_time_cx, s_time_cy, s_time_baseline_in,
         s_sec_cx, s_sec_cy, s_sec_baseline_in);
 
-    s_time_buf = new uint8_t[timeCW * timeCH * 2];
     s_time_canvas = lv_canvas_create(s_screen);
-    lv_canvas_set_buffer(s_time_canvas, s_time_buf, timeCW, timeCH, LV_COLOR_FORMAT_RGB565);
+    if (!s_time_canvas) { return false; }
+    lv_canvas_set_buffer(s_time_canvas, s_time_buf.data, timeCW, timeCH, LV_COLOR_FORMAT_RGB565);
     lv_obj_set_pos(s_time_canvas, s_time_cx, s_time_cy);
 
-    s_sec_buf = new uint8_t[secCW * secCH * 2];
     s_sec_canvas = lv_canvas_create(s_screen);
-    lv_canvas_set_buffer(s_sec_canvas, s_sec_buf, secCW, secCH, LV_COLOR_FORMAT_RGB565);
+    if (!s_sec_canvas) { return false; }
+    lv_canvas_set_buffer(s_sec_canvas, s_sec_buf.data, secCW, secCH, LV_COLOR_FORMAT_RGB565);
     lv_obj_set_pos(s_sec_canvas, s_sec_cx, s_sec_cy);
 
     s_line_bottom = lv_obj_create(s_screen);
@@ -192,9 +210,9 @@ void PageClock::setup() {
     lv_obj_set_style_text_align(s_lbl_t_title, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_text(s_lbl_t_title, "温度");
 
-    s_temp_icon_buf = new uint8_t[TEMP_ICON_WIDTH * TEMP_ICON_HEIGHT * 2];
     s_temp_icon_canvas = lv_canvas_create(s_screen);
-    lv_canvas_set_buffer(s_temp_icon_canvas, s_temp_icon_buf,
+    if (!s_temp_icon_canvas) { return false; }
+    lv_canvas_set_buffer(s_temp_icon_canvas, s_temp_icon_buf.data,
                          TEMP_ICON_WIDTH, TEMP_ICON_HEIGHT, LV_COLOR_FORMAT_RGB565);
 
     s_lbl_temp = lv_label_create(s_screen);
@@ -209,19 +227,42 @@ void PageClock::setup() {
     lv_obj_set_style_text_align(s_lbl_h_title, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_text(s_lbl_h_title, "湿度");
 
-    s_humi_icon_buf = new uint8_t[HUMI_ICON_WIDTH * HUMI_ICON_HEIGHT * 2];
     s_humi_icon_canvas = lv_canvas_create(s_screen);
-    lv_canvas_set_buffer(s_humi_icon_canvas, s_humi_icon_buf,
+    if (!s_humi_icon_canvas) { return false; }
+    lv_canvas_set_buffer(s_humi_icon_canvas, s_humi_icon_buf.data,
                          HUMI_ICON_WIDTH, HUMI_ICON_HEIGHT, LV_COLOR_FORMAT_RGB565);
 
     s_lbl_humi = lv_label_create(s_screen);
     lv_obj_set_style_text_font(s_lbl_humi, &lv_font_montserrat_24, 0);
     lv_obj_set_style_text_align(s_lbl_humi, LV_TEXT_ALIGN_LEFT, 0);
     lv_label_set_text(s_lbl_humi, "--%");
+    return true;
+}
+
+void PageClock::teardown(lv_obj_t* screen) {
+    if (!screen || screen != s_screen) return;
+    canvasBufferRelease(&s_time_canvas, &s_time_buf);
+    canvasBufferRelease(&s_sec_canvas, &s_sec_buf);
+    canvasBufferRelease(&s_temp_icon_canvas, &s_temp_icon_buf);
+    canvasBufferRelease(&s_humi_icon_canvas, &s_humi_icon_buf);
+    TopBar::destroy(screen);
+    s_screen = nullptr;
+    s_line_bottom = nullptr;
+    s_divider_1 = nullptr;
+    s_divider_2 = nullptr;
+    s_lbl_city = nullptr;
+    s_lbl_range = nullptr;
+    s_lbl_weather_icon = nullptr;
+    s_lbl_weather_desc = nullptr;
+    s_lbl_t_title = nullptr;
+    s_lbl_temp = nullptr;
+    s_lbl_h_title = nullptr;
+    s_lbl_humi = nullptr;
+    last_weather_version_ = UINT32_MAX;
 }
 
 void PageClock::render(const DataContext& ctx) {
-    if (!s_screen) setup();
+    if (!s_screen) return;
 
     TopBar::update(ctx);
 
@@ -247,9 +288,8 @@ void PageClock::render(const DataContext& ctx) {
     const int row1Mid = s_row_split_y + row1H / 2;
 
     // === Weather section — text only when weatherVersion changes, layout every frame ===
-    static uint32_t s_lastWeatherVersion = 0;
-    bool weatherChanged = (ctx.weatherVersion != s_lastWeatherVersion);
-    if (weatherChanged) s_lastWeatherVersion = ctx.weatherVersion;
+    bool weatherChanged = (ctx.weatherVersion != last_weather_version_);
+    if (weatherChanged) last_weather_version_ = ctx.weatherVersion;
 
     if (weatherChanged) {
         bool hasIcon = ctx.weatherValid && ctx.weatherIcon[0];
@@ -335,7 +375,7 @@ void PageClock::render(const DataContext& ctx) {
     int tempRow1W = TEMP_ICON_WIDTH + 6 + tempLblW;
     int tempX = s_col_x[1] + (colW - tempRow1W) / 2;
     int tempY = row1Mid - TEMP_ICON_HEIGHT / 2;
-    lv_obj_set_pos(s_temp_icon_canvas, tempX, tempY);
+    if (s_temp_icon_canvas) lv_obj_set_pos(s_temp_icon_canvas, tempX, tempY);
     lv_obj_set_pos(s_lbl_temp, tempX + TEMP_ICON_WIDTH + 6, row1Mid - 12);
 
     snprintf(buf, sizeof(buf), "%.0f%%", ctx.indoorHumid);
@@ -345,7 +385,7 @@ void PageClock::render(const DataContext& ctx) {
     int humRow1W = HUMI_ICON_WIDTH + 6 + humLblW;
     int humX = s_col_x[2] + (colW - humRow1W) / 2;
     int humY = row1Mid - HUMI_ICON_HEIGHT / 2;
-    lv_obj_set_pos(s_humi_icon_canvas, humX, humY);
+    if (s_humi_icon_canvas) lv_obj_set_pos(s_humi_icon_canvas, humX, humY);
     lv_obj_set_pos(s_lbl_humi, humX + HUMI_ICON_WIDTH + 6, row1Mid - 12);
 
     if (s_temp_icon_canvas) {
